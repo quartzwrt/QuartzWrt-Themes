@@ -1,10 +1,440 @@
 # Changelog
 
 User-visible changes per release, newest first. Dates are the tag dates.
-Each release ships both packages, `luci-theme-vantage` and
-`luci-app-vantage`, at the same version; the packages are listed at
+Each release ships all packages, `luci-theme-vantage`,
+`luci-app-vantage` and the optional add-ons, at the same version; the
+packages are listed at
 <https://github.com/anothaDev/luci-theme-vantage/releases> and in the
 [signed repositories](https://anothadev.github.io/luci-theme-vantage/).
+
+## 1.3.1 - 2026-12-04
+
+- **Dashboard: name a port** (#196,
+  [@Avinava](https://github.com/Avinava)). A port can carry a name for
+  what it leads to, such as an access point that can't be paired or a
+  switch: the name shows in place of `lan3` in the network path, the
+  Ports tile and the wired filter, and the search finds its devices by
+  it. With the access point icon the port's box in the path looks like a
+  paired access point's.
+- **Dashboard: a port's details.** A port in the Ports tile now opens its
+  details: link, traffic, error counters, the devices heard on it, and
+  its name, set there in the form a device's name has. Before, a port
+  with devices jumped to the wired list; that is one control further, in
+  the details. A wired device's details lead to its port's by their Port
+  line. Naming a port needs the permission that naming devices needs,
+  `luci-app-vantage-names`, which now also covers
+  `luci.vantage set_port`: a checked name for a port in
+  `/etc/config/vantage`, at most 64.
+- **Tailscale add-on: the subnets other devices route** (#194,
+  [@bakaranadnan-a11y](https://github.com/bakaranadnan-a11y)). The tile
+  lists each subnet an online device of the tailnet serves, with that
+  device's name, under the devices. It lists what they serve, whether or
+  not this router accepts routes. The router's own subnet routes stay
+  where they were.
+- **Provider tiles: two lists.** A tile may carry two lists instead of
+  one ([TILES.md](docs/TILES.md)).
+- **System Log and Kernel Log on phones: Scroll to tail and Scroll to
+  head reach the log's ends again** (#195,
+  [@HyperdrivzZ](https://github.com/HyperdrivzZ)). The theme wraps the
+  log's long lines on a narrow screen, and the wrapped log scrolled
+  inside its box, so the two buttons stopped at the box's edge. The log
+  now grows to its text. A browser that cannot grow it (before Chrome
+  and Edge 123, Firefox 152 and Safari 26.2, which is every browser on
+  an iPhone below iOS 26.2) shows the log's lines unwrapped there, as
+  LuCI does, and the buttons work in it too.
+- **Dashboard: a client that moved between two of the router's Wi-Fi
+  networks** no longer shows one wrong traffic rate right after the move
+  (the difference between the two connections' counters).
+- **Names: a new name could take the place of another saved one.** On a
+  router whose Vantage settings had been restored from an export that
+  writes out section names (`uci -n export`), a name given after
+  another had been removed could overwrite one that was still saved.
+  Device names and the "Don't warn about its signal" list were affected
+  in every release, and port names would have been. A new entry now
+  gets a section name of its own, such as `config port 'port1'`; saved
+  entries stay as they are.
+
+## 1.3.0 - 2026-12-01
+
+- **New optional package `luci-app-vantage-tailscale`: a Tailscale tile**
+  (#188, [@bakaranadnan-a11y](https://github.com/bakaranadnan-a11y);
+  #174, [@Vikk20](https://github.com/Vikk20)). A read-only tile with the
+  router's tailnet: its state, peers online, the number of health
+  warnings, DERP region, subnet routes, the exit node in use, and the
+  devices online with their IPv4 and IPv6 addresses. A small service
+  reads tailscaled's status while someone looks at the dashboard. It
+  runs as root, as OpenWrt's services do, sends tailscaled one request,
+  its status, and nothing else, and never passes on the login link or a
+  key. Devices of people the router is shared to are left out, as
+  `tailscale status` leaves them out. No page, no settings: Tailscale
+  itself is set up as before. Install it beside the dashboard; see the
+  install notes.
+- **Dashboard: a UPnP tile** (#185,
+  [@HyperdrivzZ](https://github.com/HyperdrivzZ)). Where LuCI's UPnP app
+  is installed, a tile lists the IPv4 port maps devices have opened
+  through UPnP IGD, PCP or NAT-PMP: the device under its dashboard name,
+  protocol and port, the client's description and the time left. It only
+  reads, from LuCI's own UPnP status, for a login that may open LuCI's
+  UPnP page; Vantage's permissions do not change. With the service off,
+  or on with no map, it says "No IPv4 port maps right now." Ports the
+  service opens for IPv6 addresses are in no list LuCI gives, so the
+  tile cannot show them, and says so.
+- **Dashboard: a network leads to its own port, and clients grouped by
+  network** (#178, [@Omoinemie](https://github.com/Omoinemie)). On a
+  router whose networks sit on adapters of their own (no bridge), the
+  network path leads from each network to its port and the devices on
+  it, where a separate Wired node stood beside the networks. In the
+  Clients list, sorting by the Network column groups the clients under a
+  heading per network, with the address this device has on it and how
+  many are on it; a paired access point's clients go to the network
+  their address is in. A router with one network, and every bridged
+  path, look as before.
+- **Dashboard: client rates every 2 s, as a choice** (#178). Appearance →
+  Client rates refreshes them every 2 s instead of every 5 s: this
+  router's Wi-Fi clients, devices that have a port to themselves, and,
+  with the traffic add-on, devices sharing a port, whose plugin then
+  reads connection tracking every 2 s where a read is quick enough (on a
+  slower router it reads as often as it can afford, and the details say
+  how often). The default stays 5 s; Low-power router turns the choice
+  off. Switch-chip ports and paired access points keep their own pace.
+- **Traffic add-on: no average over a pause.** The first reading after a
+  hidden tab or any pause showed each device's rate averaged over the
+  whole pause. It now starts over: the first reading is the baseline and
+  the next one gives the rate.
+- **Dashboard: Wi-Fi client traffic on Qualcomm vendor firmware** (#182,
+  [@milkman-wang](https://github.com/milkman-wang)). On QSDK-based
+  firmware (qcawificfg80211 radios) every Wi-Fi client showed 0 traffic:
+  the driver answers no station list with counters. The dashboard now
+  asks it for each station's counters, on those radios only. Where
+  Qualcomm's Wi-Fi DS carries an interface's frames past the host the
+  counters would be far too low, so such an interface stays at "not
+  counted". The dashboard's read permission (`luci-app-vantage`) grants
+  the one call for this, `luci.vantage stations`.
+- **Provider tiles: a list item.** A provider tile can show a short list
+  (`rows`: up to eight rows of one to three texts, with `total` for
+  "+n more"), next to its values and texts. See
+  [docs/TILES.md](docs/TILES.md).
+- **Theme: a layout saved for every browser may hold thirteen tiles**
+  (it was twelve), now that the dashboard has ten of its own beside
+  three providers'.
+
+## 1.2.3 - 2026-12-01
+
+- **Dashboard: the uplink's download on a router with an older switch
+  and flow offloading** (#166,
+  [@milindpatel63](https://github.com/milindpatel63)). With the WAN on a
+  port of a swconfig switch and software flow offloading on, the kernel
+  counts only part of the traffic on the WAN's device, and 1.2.1 could
+  only get the upload right: the download still had the upload in it.
+  The dashboard now reads that port's own counters from the switch
+  (`swconfig … get mib`, which only reads), as it does on DSA switches,
+  and the uplink's two rates are the port's. It applies where the WAN is
+  the switch's WAN port (the one the device's board file names), tagged
+  or untagged, the port carries no other VLAN (IPTV beside the internet,
+  say), and the switch's driver gives byte counters (ar8xxx, b53, the
+  Realtek ones); elsewhere the rates are as before. An Atheros
+  switch gives them only with its counter polling on: some boards start
+  that way, on others it is `option ar8xxx_mib_poll_interval '500'` in
+  the switch's section of `/etc/config/network`.
+- **Theme: log and text boxes are fixed-width on every device** (#186,
+  [@VIKINGYFY](https://github.com/VIKINGYFY)). The theme asked the
+  system for a fixed-width font, and a system whose own "monospace" is
+  not fixed-width showed the system and kernel logs, the scheduled
+  tasks, Diagnostics and every other such box in its ordinary font. The
+  theme now carries one: JetBrains Mono (SIL Open Font License), 25 kB
+  in the package for Latin and Cyrillic, without its code ligatures, so
+  `->` in a log stays two characters. The router serves it, as it does
+  the stylesheet; nothing comes from another host. A box whose own
+  inline style asks for "monospace" (the output of Diagnostics) gets it
+  as well, and so do addresses and counters on the dashboard under this
+  theme.
+- **Theme: Safari 16.2 and 16.3.** One pattern in the theme's script used
+  a regular-expression feature (lookbehind) that Safari has only since
+  16.4, and a browser without it reads none of the file: no menu. The
+  install notes have named 16.2 as the oldest Safari all along. The
+  pattern is rewritten without it; I have no such Safari to try it on.
+- **Theme: buttons in a field's description are no longer cut in half**
+  (#184, [@Sia7ash](https://github.com/Sia7ash)). The theme folds a long
+  help text under a field to one line; an app that puts controls where the
+  help goes (Passwall2's "Check update" rows, before its 26.11.11) had
+  them folded too. A description that comes with a control or one of
+  LuCI's widgets in it now stays whole.
+- **Dashboard: wired devices on a router whose networks have no bridge**
+  (#178, [@Omoinemie](https://github.com/Omoinemie)). The wired list came
+  only from what the bridges had learned, so a router with `lan` set
+  directly on an adapter (`eth0`, common on x86 boxes) listed nobody. On
+  such a network the dashboard now lists the devices from the kernel's
+  neighbour table (ARP, IPv6 neighbour discovery) that the router
+  confirmed within the last five minutes, with their port, network, name
+  and addresses. Only on a network the router has a fixed address on
+  (protocol `static`), on a port that carries no line to the internet; a
+  router with every network on a bridge shows what it did. The time
+  shown for such a device is the router's last check of it, about once a
+  minute while it sends to it, not the device's last frame.
+
+## 1.2.2 - 2026-11-27
+
+- **Paired access points: their own addresses leave the wired list on a
+  wire that carries several VLANs** (#167,
+  [@milindpatel63](https://github.com/milindpatel63)). Where each VLAN is
+  a device of its own (`eth0.3` beside `eth0.1`), an access point knew
+  its uplink in its own network only and reported what it heard on the
+  other VLANs as its wired hosts: the other access points' bridges, and
+  every host of those networks. The router then saw two claims on such
+  an address and took neither, so the bridges stayed listed, each
+  "behind" another access point, and a host plugged in elsewhere could
+  carry that note too. An access point now leaves out the other VLANs of
+  its uplink's device, and its own address stands when another access
+  point lists it as a wired host. Needs 1.2.2 on the access points as
+  well. On an access point with an older built-in switch (swconfig),
+  whose ports all arrive through one device, a host plugged into it
+  cannot be told from the rest of its VLAN. 1.2.1 noted all of that
+  VLAN's hosts "behind" the access point; now none is, and the host
+  stays in the router's wired list without the note.
+- **Clients: a mesh's other nodes are peers, not clients** (#167). The
+  far end of a mesh interface was listed and counted as a Wi-Fi client.
+  Its row now has a "Mesh peer" tag, and the mesh's node in the network
+  path and search count peers. A peer no longer counts among the
+  device's or the radio's clients, is not ranked in Top talkers, and is
+  left out of the Signal check's client counts; a weak one still warns.
+- **Dashboard: no hole above a card that spans several columns** (#173,
+  [@VIKINGYFY](https://github.com/VIKINGYFY)). A short card beside a
+  taller one, with a wide card under both, left an empty space below it.
+  The short card now reaches down to the wide one. Cards keep their size
+  by content otherwise, and a short column at the end of the page still
+  just ends.
+- **Paired access points: no router is let in beside an SSH listener
+  that runs its own command.** Dropbear can run several listeners, each
+  may be given a command that it runs for every login (`ForceCommand`),
+  and it runs that command in place of the one a key is limited to. The
+  add-on checked only the first listener, so on an access point with a
+  second one set up that way, a paired router's key ran that listener's
+  command as root there instead of the read-only report. Every Dropbear
+  that OpenWrt's service manager runs and that takes root logins is
+  checked now, as configured and as running, and no router is let in
+  while one has such a command. Where routers were let in before, their
+  keys stay until you revoke them: the access point's pairing page says
+  so (remove the command or revoke the routers), and the access point
+  gives no report meanwhile, so the router shows it as not reporting. An
+  access point with a single listener, as OpenWrt ships it, was not
+  affected. Needs 1.2.2 on the access points.
+- **Firewall overview: IPv6 uplinks are checked too.** The overview
+  found the internet side by masquerading, the wan names and the IPv4
+  default route. With a separate IPv6 uplink (a tunnel, say) in a zone
+  under another name it could say "Nothing is open" while that zone
+  accepted every connection. An interface with the IPv6 default route
+  and a global address or delegated prefix now counts as an uplink, and
+  its zone faces the internet for IPv6. Where the overview cannot place
+  an IPv6 default route it gives no verdict instead of an all-clear;
+  that includes an access point that still has a wan zone in its
+  firewall config and gets IPv6 over its bridge, which read "Nothing is
+  open" before. The page says there that the router in front decides
+  what gets through.
+- **Dashboard: a device that stops answering is no longer shown as
+  Live.** Every call fell back to an empty answer, so a router that was
+  rebooting or unreachable kept its "Live" pill over emptied tiles. The
+  last readings now stay on screen and the pill says "Reconnecting" with
+  their age.
+- **Wireless networks: a network that also allows TKIP is marked
+  weak.** The cipher list was dropped before rating, so `psk2+tkip+ccmp`
+  (or the older `wpa2/tkip+aes`) read as plain WPA2. It now has the
+  weak-security mark with "(TKIP allowed)", and is listed apart from a
+  network of the same name without TKIP.
+- **Clients: a device that gets another device's old address no longer
+  shows that device's name.** A reverse-DNS answer was kept per address
+  for the whole session and ranked above the DHCP name. It now belongs
+  to the device that held the address when it was asked, and is asked
+  again after 10 minutes.
+- **Radios: the noise floor is the channel survey's reading again.** It
+  was fetched on every poll but never reached the page since 1.0.19,
+  which showed iwinfo's value or none.
+- **Per-device traffic: totals no longer grow without traffic where
+  conntrack zones are in use.** The same connection in two zones was
+  taken for one, and each read counted the difference between the two.
+  Each zone's entry now counts on its own. An address that two
+  interfaces give different MACs is counted for nobody instead of for
+  whichever was listed last. A full `/tmp` can no longer replace the
+  counters' state with a cut-off file. The counters start over once
+  after the upgrade.
+- **Status → Firewall flow: a rule's conditions and what it does come
+  from one read of the ruleset.** A rule edited between LuCI's read and
+  the flow's could show the old conditions beside the new verdict.
+- **Access points page: a service that does not start is said.** When
+  the service that reads access points cannot be set up or shut down, or
+  does not run afterwards, the page says so and a second try sets it
+  right; adding the same access point again no longer answers "already
+  on this dashboard". An access point whose network was renumbered a
+  second time is found again, and its old address is no longer asked
+  once it belongs to another network. An access point with 16 Wi-Fi
+  networks no longer loses the clients on their VLAN interfaces.
+- **Network → Wireless: Mode, Band, Channel and Width open the theme's
+  own list.** These four selects of "Operating frequency" were the last
+  that still opened the browser's plain list.
+- **Smaller fixes.** Tab and Shift+Tab stay inside the open details
+  drawer. A rename that finishes late no longer closes an editor opened
+  in the meantime, and Enter cannot save twice. Two tabs saving
+  Appearance at the same moment no longer undo each other's setting. A
+  login that is explicitly denied the theme's group is no longer told to
+  log in again. When LuCI's config cannot be written at install (a full
+  overlay), the theme's registration is tried again at the next boot.
+
+## 1.2.1 - 2026-11-25
+
+- **Dashboard: the uplink's download and upload on a port that also
+  carries the LAN** (#166,
+  [@milindpatel63](https://github.com/milindpatel63)). With the WAN
+  untagged on the device the LAN's VLANs are on (`eth0` beside `eth0.3`:
+  a switch's CPU port, or one port for everything), the uplink showed
+  the same rate in both directions: the kernel counts the VLANs' traffic
+  on that device too, so each direction read download plus upload. The
+  dashboard now takes the rates of those VLANs off the line's own, in
+  the uplink card, the chart and the network path. The counters since
+  boot in the uplink's details are still the device's. With software
+  flow offloading on, the upload is right and the download still
+  includes the upload: the kernel does not count what an offloaded
+  connection brings in on a VLAN's device.
+- **Wi-Fi: clients on a VLAN of their own are listed** (#164,
+  [@milindpatel63](https://github.com/milindpatel63)). Where a network's
+  passwords (or RADIUS) give each client its VLAN, hostapd puts the
+  client on an interface of that VLAN, and neither the dashboard nor
+  LuCI's Wireless page listed it there. The dashboard now asks those
+  interfaces too and shows their clients under the network, with the
+  interface in a client's details, and counts their traffic to the
+  network and its radio. It reads no password for this, as before. A
+  paired access point reports such clients too
+  (`luci-app-vantage-aps`).
+- **Other access points: an access point's own bridges are no wired
+  clients** (#167,
+  [@milindpatel63](https://github.com/milindpatel63)). A paired access
+  point with several networks has a bridge with an address of its own
+  for each, and the router listed each as one more wired device. The
+  access point now reports its own addresses and the router leaves them
+  out; the access point's own row says how many, and its details name
+  them. A router whose VLANs are devices of their own (`eth0.1`,
+  `eth0.3`) also shows an access point's clients on another VLAN than
+  its own as that access point's, where they stayed wired hosts of the
+  router. The first needs 1.2.1 on the access points as well.
+- **Ports tile and LuCI's Port status: no line broken before its last
+  word** (#168, [@VIKINGYFY](https://github.com/VIKINGYFY)). A port's
+  errors and drops broke before the last word in a narrow cell, in
+  Chinese at any width near the smallest: the line now breaks between
+  its label and its counts. In LuCI's Port status a counter stays on
+  one line with its unit.
+
+## 1.2.0 - 2026-11-23
+
+- **Dashboard: a module that cannot load no longer costs LuCI its
+  login** (#134, [@HachiMiku39](https://github.com/HachiMiku39)). The
+  dashboard's rpcd plugin needs two netlink modules of ucode. Where one
+  of them cannot load (taken from another distribution's feed, on vendor
+  firmware), the plugin fails, and on ucode from before late 2024
+  (OpenWrt 23.05 and firmware built on it) that failure could leave
+  LuCI's own rpcd script on freed memory and bring rpcd down, and every
+  login with it. This is read from that ucode's source; I could not
+  reproduce it on a device. The plugin now loads those two modules
+  first, so such a failure costs the dashboard its data and nothing
+  else. OpenWrt 24.10 and 25.12 were not affected. See
+  [Troubleshooting](docs/INSTALL.md#no-login-works-after-installing-the-dashboard).
+- **Other access points: a device wired to one shows its traffic where
+  it has a port to itself there** (#110). The Clients list had "Shared
+  port" and no traffic for every device behind a paired access point,
+  because the router sees only the access point's port. Where the access
+  point has the device alone on one of its own ports, the list and the
+  device's details now show the rate the access point counts there, and
+  say so. Top talkers still ranks none of a paired access point's
+  devices.
+- **Tiles from other packages, experimental** (#129,
+  [@nubbhr](https://github.com/nubbhr)). Another package can put a
+  read-only tile on the dashboard: it answers one ubus call with numbers
+  and short texts, and the dashboard draws them in its own look, with
+  the package's id in a small tag beside the tile's name, so that it
+  cannot pass for one of the dashboard's own tiles. The tile shows only
+  for logins that hold that package's own permission; the dashboard's
+  permissions are unchanged, and without such a package the dashboard
+  makes one call more per page and looks as before. Experimental: what
+  a package sends and how the dashboard shows it may change in any
+  release. For package authors: [Provider tiles](docs/TILES.md).
+- **Traffic per device for devices that share a port** (optional add-on
+  `luci-app-vantage-traffic`, experimental; #110,
+  [@MohdMusab](https://github.com/MohdMusab)). On a router, devices
+  behind a switch, or behind an access point that is not paired, share
+  one port, and the Clients list had no traffic for them. With this
+  add-on on the router, the list and a device's details show the traffic
+  that passes the router for each of them, counted from the router's own
+  connection tracking, and say so: what devices of one network send each
+  other is not in it. It adds no firewall rule and changes no setting.
+  It reads in a process of its own, so LuCI keeps answering meanwhile,
+  whatever the size of the router's connection table; one read serves
+  every open dashboard, and a slow read makes the next wait longer, so
+  it takes about a tenth of one core. A device's own port and a paired
+  access point's count still come first, and Top talkers is unchanged.
+  Seeing it needs a permission of its own, `luci-app-vantage-traffic`.
+  Install it on the router: `apk add luci-app-vantage-traffic` (24.10:
+  `opkg install luci-app-vantage-traffic`). See
+  [Per-device traffic](docs/INSTALL.md#per-device-traffic-optional-experimental).
+- **Dashboard: a compact network path** (in answer to #157,
+  [@Vikk20](https://github.com/Vikk20)). With several access points and
+  many ports, the network path runs several screens long. Under
+  Customize, beside the throughput chart's style, **Network path** now
+  offers **Compact, one line each**: every Wi-Fi network, every
+  Ethernet port and every access point becomes one line with its name,
+  how many clients or devices it has and its live rate, and the client
+  rows go. A red dot before the count still marks a client with a weak
+  signal, and a click on a line does what a click on the card did. It
+  is saved like the chart style: on the router for every browser where
+  your login may, otherwise in this browser. **Full**, the path as
+  before, stays the default.
+- **Ports tile and Wired branch: a DSA switch's ports count what the
+  switch passes on by itself** (#156,
+  [@Vikk20](https://github.com/Vikk20)). On a router whose Ethernet
+  ports are a switch chip's under DSA, the kernel counts on each port
+  only what passes the router's CPU, so a port whose traffic the chip
+  forwards to another port (an access point plugged into it, a NAS)
+  read near zero. Where `ethtool` is installed, the dashboard now reads
+  the chip's own counters for its ports, one `ethtool -S` a port at
+  each poll, and shows those in the Ports tile, the Wired branch and
+  for a device that has a port to itself; a paired access point's
+  report carries its own. This is the one program the dashboard starts,
+  in a process of rpcd's, with nothing from the browser on its command
+  line, and the read permission `luci-app-vantage` grants the one call
+  more for it. `ethtool` is not a dependency: `apk add ethtool` (24.10:
+  `opkg install ethtool`). Without it, or without a DSA switch, nothing
+  changes and nothing is started. The counters are known for the
+  mt7530, qca8k, mv88e6xxx, b53, bcm_sf2, lantiq_gswip and rtl8366rb
+  drivers. See
+  [Packages on the router](docs/INSTALL.md#packages-on-the-router).
+- **Other access points: a device wired behind one counts in its
+  branch** (#153, [@Vikk20](https://github.com/Vikk20)). For the router
+  such a device sits on the port that leads to the access point, so the
+  router's Wired node counted it and listed it under a shared port. It
+  now belongs to the access point's own Wired node, and the router's
+  count and list leave it out.
+- **Network path: "+n more" opens the rest** (#154,
+  [@Vikk20](https://github.com/Vikk20)). A Wi-Fi or Wired node lists
+  five clients; a click on the "+n more" line under them now shows the
+  rest in place, and "Show fewer" folds them back.
+- **Other access points: their clients' Wi-Fi standard and channel
+  width** (#155, [@Vikk20](https://github.com/Vikk20)). A paired access
+  point's report now carries each station's link as the access point
+  sees it, so its clients show their Wi-Fi generation like the router's
+  own, once the access point runs this version of the add-on too. Update
+  the router first: these reports are larger, and a router still on
+  1.1.0 or 1.1.1 refuses the report of an access point with more than
+  about 150 clients.
+- **WireGuard tile: no long silence after the computer slept.** After a
+  slow answer the tile waits ten times as long before it asks again. A
+  call that was out while the computer slept counted as slow and could
+  leave the tile unasked for hours; such a call no longer counts, and
+  the wait is four minutes at most.
+- **Client details: "short GI" only where it is one.** Wi-Fi 6 and 7
+  links on their longer guard intervals (1.6 and 3.2 µs) were labelled
+  "short GI". The label now stands for Wi-Fi 4 and 5's short interval
+  alone.
+- **No second config file after an upgrade.** Once a device name or an
+  Appearance setting was saved, every upgrade left the package's own copy
+  beside it (`/etc/config/vantage-opkg` and `vantage_theme-opkg`, or
+  `vantage.apk-new` and `vantage_theme.apk-new` on 25.12). That copy holds
+  no setting; the dashboard's and the theme's installs now remove it.
 
 ## 1.1.1 - 2026-11-21
 

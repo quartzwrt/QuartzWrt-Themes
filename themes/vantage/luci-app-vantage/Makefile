@@ -10,7 +10,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-vantage
-PKG_VERSION:=1.1.1
+PKG_VERSION:=1.3.1
 PKG_RELEASE:=1
 PKG_LICENSE:=GPL-3.0-or-later
 
@@ -25,13 +25,16 @@ LUCI_DESCRIPTION:=Live network dashboard (landing page under admin/dashboard): d
 # key-free wireless status, thermal zones, validated alias writes), which
 # imports the uci, ubus and fs ucode modules; luci-base pulls all four in
 # already, they are listed because the plugin needs them. It also imports
-# rtnl (the bridges' hosts, the default routes) and nl80211: it reads the
+# rtnl (the bridges' hosts, the neighbours on a network without a bridge,
+# the default routes) and nl80211: it reads the
 # radios' channel survey (the noise floor) through nl80211 itself, because
 # rpcd's iwinfo survey crashes rpcd on drivers other than nl80211's (#124).
 # Wi-Fi images already have both, as wifi-scripts needs them.
 # Optional at runtime, degrade when absent: rpcd-mod-rrdns (reverse DNS
 # names), umdns (mDNS names), hostapd ubus objects (WPS names, client
-# capabilities).
+# capabilities), ethtool (a DSA switch's own port counters, #156: the
+# executable rpcd plugin /usr/libexec/rpcd/luci.vantage.ports runs
+# /usr/sbin/ethtool -S on each DSA port, and nothing without it).
 LUCI_DEPENDS:=+luci-base +rpcd +rpcd-mod-iwinfo +rpcd-mod-ucode +ucode-mod-uci +ucode-mod-ubus +ucode-mod-fs +ucode-mod-rtnl +ucode-mod-nl80211
 LUCI_PKGARCH:=all
 LUCI_MAINTAINER:=anothaDev <10740588+anothaDev@users.noreply.github.com>

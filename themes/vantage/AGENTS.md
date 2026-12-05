@@ -6,23 +6,25 @@ things at more length.
 
 ## The project
 
-Three OpenWrt 25.12 LuCI packages (a theme, a dashboard and an optional
-add-on to it) plus offline tooling. No npm, no
+Five OpenWrt 25.12 LuCI packages (a theme, a dashboard and three optional
+add-ons to it) plus offline tooling. No npm, no
 `package.json`, no build step for the UI: the files under `htdocs/` and
 `ucode/` ship as they are.
 
 | Path | What |
 |---|---|
 | `luci-theme-vantage/` | Theme: ucode templates (`ucode/template/themes/vantage/*.ut`), CSS and icons (`htdocs/luci-static/vantage/`), shell script (`htdocs/luci-static/resources/menu-vantage.js`, `vantage-theme/host.js`), `root/etc/uci-defaults/30_luci-theme-vantage`, `postrm` in the `Makefile` |
-| `luci-app-vantage/` | Dashboard at `admin/dashboard`: views (`htdocs/.../view/vantage/overview.js`; `firewall.js`, the Network → Firewall → Overview tab), modules (`htdocs/.../vantage/*.js`), `app.css`, menu entry, rpcd ACL (`root/usr/share/rpcd/acl.d/`), rpcd ucode plugin `luci.vantage` (`root/usr/share/rpcd/ucode/luci.vantage`), default `/etc/config/vantage` |
+| `luci-app-vantage/` | Dashboard at `admin/dashboard`: views (`htdocs/.../view/vantage/overview.js`; `firewall.js`, the Network → Firewall → Overview tab), modules (`htdocs/.../vantage/*.js`), `app.css`, menu entry, rpcd ACL (`root/usr/share/rpcd/acl.d/`), rpcd ucode plugin `luci.vantage` (`root/usr/share/rpcd/ucode/luci.vantage`), executable rpcd plugin `luci.vantage.ports` (`root/usr/libexec/rpcd/luci.vantage.ports`: a DSA switch's own port counters, through `ethtool`), default `/etc/config/vantage`, `root/etc/uci-defaults/30_luci-app-vantage` (removes the packaged copy an upgrade leaves beside it) |
 | `luci-app-vantage-aps/` | Optional add-on: the access points a router's dashboard shows, read over SSH. Pairing page (`htdocs/.../view/vantage/aps.js`, Network → Access points), rpcd ucode plugin `luci.vantage.pair` (`root/usr/share/rpcd/ucode/luci.vantage-pair`), shared checks (`root/usr/share/ucode/vantage/aps.uc`), the collector daemon and the report command (`root/usr/libexec/vantage/`), init script, its own ACL groups and catalogue |
+| `luci-app-vantage-traffic/` | Optional, experimental add-on: per-device traffic from the router's connection tracking. Executable rpcd plugin `luci.vantage.traffic` (`root/usr/libexec/rpcd/luci.vantage.traffic`, a ucode script rpcd runs as a process), its removal script (`postrm` in the `Makefile`), its own ACL group and catalogue; nothing in `htdocs/` (the dashboard draws it); `dev/traffic/bench.uc` measures a read on a device |
+| `luci-app-vantage-tailscale/` | Optional add-on: a provider tile (`docs/TILES.md`) with the router's tailnet. Its service (`root/usr/libexec/vantage/tailnet`, ucode under procd as root, `root/etc/init.d/vantage-tailnet`) publishes `vantage.tile.tailnet`; its module (`root/usr/share/ucode/vantage/tailnet.uc`) reads tailscaled's LocalAPI and makes the tile; the tile's ACL group (`vantage-tile-tailnet`), its removal script (`postrm` in the `Makefile`) and catalogue; no rule of ubusd's; nothing in `htdocs/` |
 | `dev/replay/` | Offline LuCI server that replays a recording; see its README |
 | `dev/build/` | `sdk-build.sh`: reproducible build in the OpenWrt SDK image (podman) |
 | `dev/icons/build.js` | Generates the status icon set; edit the generator, not the SVGs |
 | `dev/i18n/` | `update.sh`: translation templates and catalogues (`po/`) with LuCI's i18n tools; `catalog.js`: LuCI's catalogue format (tests, replay `--lang`) |
 | `tests/`, `security-tests/` | `node:test` suite and the four security checks |
 | `prototypes/` | Design references. Do not edit or ship them |
-| `docs/` | `SPEC.md` (product), `luci-contract.md` (what LuCI needs from a theme), `INSTALL.md` |
+| `docs/` | `SPEC.md` (product), `luci-contract.md` (what LuCI needs from a theme), `INSTALL.md`, `TILES.md` (provider tiles, experimental) |
 
 ## Hard rules
 
@@ -60,16 +62,27 @@ add-on to it) plus offline tooling. No npm, no
    enforces this.
 6. **The ACL stays minimal and matches the code.** Every `rpc.declare` in
    the app must be granted in `luci-app-vantage.json`, and every grant must
-   be used (two calls are granted elsewhere instead: `vantage.collector
-   report` by the add-on, see the end of this rule, and LuCI's own
+   be used (five calls are granted elsewhere instead: `vantage.collector
+   report` by the add-on, see the end of this rule; LuCI's own
    `luci.wireguard getWgInstances` by `luci-proto-wireguard`, so that
    only a login holding LuCI's group for it sees the WireGuard tile;
-   `test_acl_policy.js` pins both). The read group is read-only and never reads Wi-Fi keys
+   LuCI's own `luci.upnp get_status` by `luci-app-upnp`, asked only
+   where LuCI's menu lets the login open that package's page, so that
+   only a login holding its group sees the UPnP tile;
+   `luci.vantage.traffic hosts` by `luci-app-vantage-traffic`, so that
+   only a login holding that add-on's group sees per-device traffic; and
+   the provider tiles' `vantage.tile.<id> status` (experimental,
+   `docs/TILES.md`) by the provider package's own group
+   `vantage-tile-<id>`, so that only a login holding that group sees its
+   tile, called without arguments for ids the view reads from the
+   session's own ACL (`session access` without an object, once a page),
+   and granted by no group of the app or the add-ons;
+   `test_acl_policy.js` pins all five). The read group is read-only and never reads Wi-Fi keys
    (wireless data comes from the plugin's `wireless` method; LuCI's own
    groups, such as `luci-base-network-status`, can); reverse DNS
    sits in its own optional group (`luci-app-vantage-rdns`); the names
-   group (`luci-app-vantage-names`) grants the plugin's `set_alias` and
-   `set_quiet`, which validate and write `/etc/config/vantage` themselves,
+   group (`luci-app-vantage-names`) grants the plugin's `set_alias`,
+   `set_port` and `set_quiet`, which validate and write `/etc/config/vantage` themselves,
    and reading that config. No group of the app grants uci writes; the theme's own group
    (`luci-theme-vantage`) writes `/etc/config/vantage_theme` and nothing
    else. No `file.exec`. The plugin's name rules must match
@@ -77,14 +90,51 @@ add-on to it) plus offline tooling. No npm, no
    Adding a call means changing the view, the ACL JSON and the allowlist in
    `security-tests/test_acl_policy.js` together, and saying why in the
    commit message. Point out any ACL change to the human.
-   The add-on (`luci-app-vantage-aps`) is the one place that runs programs
-   and writes files outside uci, each listed line by line in
+   The dashboard starts one of two programs, both to read a switch
+   chip's counters: its executable rpcd plugin `luci.vantage.ports` runs
+   `/usr/sbin/ethtool -S` with the name of one of the device's own DSA
+   ports (#156) or, on a device without one, `/sbin/swconfig dev
+   <switch> port <number> get mib` for the WAN port of a switch
+   `/etc/board.json` names (#166), and nothing else, one call at a
+   time, through `popen`, which hands that line to `/bin/sh -c`; the
+   ports, the name rule (no character the shell reads), the caps and
+   both command lines are pinned in
+   `test_acl_policy.js`, and `luci.vantage` and every other file of the
+   dashboard and the theme start nothing (but their two uci-defaults
+   scripts, which the package manager runs at install; the dashboard's
+   only removes the packaged copy of its config, pinned there too). Apart from that, the add-on
+   (`luci-app-vantage-aps`) is the one place that runs programs, and it
+   writes files outside uci (as the traffic add-on does its counters'
+   state, below), each listed line by line in
    `test_acl_policy.js` (the pairing plugin, the report, the collector):
    changing one of those lines means changing the test with it, and saying
    why. Its group (`luci-app-vantage-aps`) is for administrators; seeing
    the access points (`vantage.collector report`) is its second group,
    `luci-app-vantage-aps-view`. The dashboard's groups grant nothing of
-   the add-on.
+   the add-on. The traffic add-on (`luci-app-vantage-traffic`) runs
+   nothing and writes only its counters' state in
+   `/var/run/vantage-traffic` (root's, 0700, files 0600): its plugin's
+   reads and writes are listed line by line in `test_acl_policy.js`, its
+   answer holds MACs and byte counts only, and its one call is its own
+   group's; the dashboard's groups grant nothing of it. The Tailscale
+   add-on (`luci-app-vantage-tailscale`) runs nothing and writes
+   nothing: its service runs as root, procd's default, as OpenWrt's other
+   services do, and publishes `vantage.tile.tailnet` without a rule of
+   ubusd's (the package ships none: one would let another account
+   publish the object while the service is down and be handed the
+   viewers' sessions); nothing of the package signals ubusd (a hangup
+   makes ubusd read its rules again, from freed memory in OpenWrt 24.10
+   and 25.12). Over tailscaled's socket
+   (`/var/run/tailscale/tailscaled.sock`) root could change Tailscale:
+   what keeps the service to a read is its module, which sends one
+   constant request, `GET /localapi/v0/status`, within a time budget and
+   a size cap, with nothing a caller sends reaching the socket; the tile
+   is made of the fields its module lists (never the login link, keys,
+   endpoints or owners), and its call is its own provider group's
+   (`vantage-tile-tailnet`). `test_acl_policy.js` pins the service, the
+   request, every line that reads a field, the absence of a ubusd rule
+   and of a user, and every signal the package sends (rpcd's hangup on
+   removal alone).
 7. **Theme and app stay independent.** The app is styled only through the
    theme's `--v-*` custom properties, each with a fallback, and its classes
    are `vt-*` scoped under `.vt-app`. The theme doesn't style app
@@ -141,7 +191,7 @@ Leave out `--require-mirror --mirror ...` only when there is no mirror
 changes (Makefiles, `root/`, uci-defaults, postrm), also build:
 
 ```sh
-dev/build/sdk-build.sh 25.12.4      # builds the committed HEAD into dist/25.12.4/
+dev/build/sdk-build.sh 25.12.6      # builds the committed HEAD into dist/25.12.6/
 ```
 
 It builds from a clean clone of a commit, so uncommitted edits are not in
@@ -156,7 +206,10 @@ the result.
 - App JavaScript (`luci-app-vantage/`) is ES5 style: `var`, function
   expressions, no arrow functions. Theme JavaScript (`menu-vantage.js`,
   `vantage-theme/`) uses `const`/`let` and arrow functions. Follow the file
-  you are in. No ES modules, no dependencies, no CDNs, no web fonts.
+  you are in. No ES modules, no dependencies, no CDNs, no fonts or other
+  files from another host. The one font the theme carries, its
+  fixed-width one, is in the package (`fonts/`, built by
+  `dev/fonts/build.sh`); text uses the system's fonts.
 - CSS is shipped unminified (`LUCI_MINIFY_CSS:=0`) because it uses modern
   syntax; JS may go through LuCI's jsmin in builds.
 - **Translations.** Wrap every user-visible string in `_()` (templates:
@@ -170,7 +223,9 @@ the result.
   `dev/i18n/update.sh` and commit `po/templates/*.pot` and the updated
   catalogues; CI fails on `dev/i18n/update.sh --check` otherwise.
   Catalogues are `luci-app-vantage/po/<lang>/vantage.po`,
-  `luci-app-vantage-aps/po/<lang>/vantage-aps.po` and
+  `luci-app-vantage-aps/po/<lang>/vantage-aps.po`,
+  `luci-app-vantage-traffic/po/<lang>/vantage-traffic.po`,
+  `luci-app-vantage-tailscale/po/<lang>/vantage-tailscale.po` and
   `luci-theme-vantage/po/<lang>/vantage-theme.po`; nothing else goes in
   `po/`.
 - Comments are short and say why, not what.

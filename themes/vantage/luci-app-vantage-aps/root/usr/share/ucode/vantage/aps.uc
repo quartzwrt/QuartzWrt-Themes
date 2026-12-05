@@ -36,6 +36,7 @@ const MAX_SSIDS = 16;
 const MAX_STATIONS = 256;
 const MAX_WIRED = 128;
 const MAX_PORTS = 32;
+const MAX_OWN = 64;        // of an access point's own addresses
 const MAX_BYTES = 0x7fffffffffffffff;
 const MAX_STEP = 0x10000000000;   // bytes between two reports that still make a rate (1 TiB)
 
@@ -246,6 +247,78 @@ function parse_auth_line(line) {
 	let rest = split(substr(f[3], length(COMMENT)), '+');
 
 	return (length(rest) == 2 && name(rest[0]) && rest[1] === key_id(f[2])) ? { key: f[2], name: rest[0], comment: f[3] } : null;
+}
+
+// Dropbear's options as it reads them (svr-runopts.c, 2025.89): a word
+// after the program is a "-" and one or more option letters. Those of
+// DROPBEAR_VALUE take a value, which ends the word: the rest of that
+// word, or else the whole next word. The others take none.
+const DROPBEAR_VALUE = 'bcdrDpPlGWKITA2';
+const DROPBEAR_FLAG = 'aBeEFghijkmRstuvVwz';
+
+// Whether a dropbear command line (argv: the program, then its words)
+// takes root and runs a command of its own: a c among its options (uci's
+// ForceCommand) and no w (RootLogin off), read the way dropbear reads
+// them, letters in one word and a value in the same word included
+// ("-Fsc x", "-c/bin/x"). A value is never read as options: it is
+// passed over with the option that takes it (a pid file, a port, an
+// interface, the command itself). A line dropbear itself would refuse
+// (a word that is no option, a letter it does not have, a value that is
+// missing) cannot be read, and counts: what runs there is not known.
+function own_command(argv) {
+	let own = false, root = true;
+
+	for (let i = 1; i < length(argv); i++) {
+		let word = argv[i];
+
+		if (type(word) != 'string' || length(word) < 2 || substr(word, 0, 1) != '-')
+			return true;
+
+		for (let j = 1; j < length(word); j++) {
+			let o = substr(word, j, 1);
+
+			if (index(DROPBEAR_VALUE, o) >= 0) {
+				if (o == 'c')
+					own = true;
+
+				if (j == length(word) - 1 && ++i >= length(argv))
+					return true;
+
+				break;
+			}
+
+			if (index(DROPBEAR_FLAG, o) < 0)
+				return true;
+
+			if (o == 'w')
+				root = false;
+		}
+	}
+
+	return own && root;
+}
+
+// Whether a dropbear listener procd runs takes root and runs a command
+// of its own (services: ubus service list, all of it). Dropbear runs
+// that for every key that logs in there, a router's too, in place of
+// the report its key line names, and every listener reads the same
+// authorized_keys. Every running instance whose program is a dropbear
+// (the last part of its path) is one, whatever its service is called.
+// A running instance whose command cannot be read counts: what it runs
+// is not known.
+function forced_listener(services) {
+	for (let name, s in ((type(services) == 'object') ? services : {}))
+		for (let n, i in ((type(s) == 'object' && type(s.instances) == 'object') ? s.instances : {})) {
+			if (type(i) != 'object' || i.running !== true)
+				continue;
+
+			let argv = i.command, prog = (type(argv) == 'array' && type(argv[0]) == 'string') ? split(argv[0], '/') : null;
+
+			if (!prog || (prog[-1] == 'dropbear' && own_command(argv)))
+				return true;
+		}
+
+	return false;
 }
 
 /* ------------------------------------------------- the paired list */
@@ -549,10 +622,13 @@ function moved(error) {
 // 1.5 kB (128 KiB of "{}," took 66 MB). So the text may open at most
 // MAX_OPEN objects and arrays and hold at most MAX_COMMAS commas, counted
 // as bytes wherever they stand, in a string too. The fullest report an
-// access point can make has 437 and 2516, and its free text (16 SSIDs,
-// its name and model) could add 639 to either.
-const MAX_OPEN = 1280;
-const MAX_COMMAS = 4096;
+// access point can make has 949 and 6676 since each station carries its
+// link (#155) and each port the switch's counters (#156), and its free
+// text (16 SSIDs, its name and model) could add 639 to either; the
+// counts leave room for a field more. 2048 objects take json() about as
+// much memory as that fullest report does (some 2.5 MB).
+const MAX_OPEN = 2048;
+const MAX_COMMAS = 8192;
 const RE_NOT_OPEN = /[^[{]+/g;
 const RE_NOT_COMMA = /[^,]+/g;
 
@@ -564,6 +640,17 @@ function parseable(text) {
 
 function int_in(v, lo, hi) {
 	return (type(v) == 'int' && v >= lo && v <= hi) ? v : null;
+}
+
+// a station's link (the report's phy()), checked field by field
+function phy(r) {
+	if (type(r) != 'object')
+		return null;
+
+	return {
+		mhz: int_in(r.mhz, 1, 640), mcs: int_in(r.mcs, 0, 31), nss: int_in(r.nss, 1, 16),
+		ht: r.ht === true, vht: r.vht === true, he: r.he === true, eht: r.eht === true, sgi: r.sgi === true
+	};
 }
 
 // well-formed UTF-8 without control characters, at most max bytes; else ''
@@ -620,10 +707,24 @@ function normalize(r) {
 
 	let out = {
 		name: text(r.name, 63), model: text(r.model, 64),
-		uptime: int_in(r.uptime, 0, 0x7fffffff), mac: mac(r.mac),
+		uptime: int_in(r.uptime, 0, 0x7fffffff), mac: mac(r.mac), macs: [],
 		ssids: [], stations: [], ports: {}, wired: []
 	};
-	let ifs = {}, stas = {}, seen = {}, nports = 0;
+	let ifs = {}, stas = {}, seen = {}, owns = {}, nports = 0;
+
+	// its own addresses (#167); a report from before them has none
+	for (let m in ((type(r.macs) == 'array') ? r.macs : [])) {
+		if (length(out.macs) >= MAX_OWN)
+			break;
+
+		m = mac(m);
+
+		if (!m || owns[m])
+			continue;
+
+		owns[m] = true;
+		push(out.macs, m);
+	}
 
 	for (let s in ((type(r.ssids) == 'array') ? r.ssids : [])) {
 		if (length(out.ssids) >= MAX_SSIDS)
@@ -654,7 +755,8 @@ function normalize(r) {
 			signal: int_in(s.signal, -120, -1),
 			rx_rate: int_in(s.rx_rate, 1, 100000000), tx_rate: int_in(s.tx_rate, 1, 100000000),
 			rx_bytes: int_in(s.rx_bytes, 0, MAX_BYTES), tx_bytes: int_in(s.tx_bytes, 0, MAX_BYTES),
-			connected: int_in(s.connected, 0, 0x7fffffff)
+			connected: int_in(s.connected, 0, 0x7fffffff),
+			rx_phy: phy(s.rx_phy), tx_phy: phy(s.tx_phy)
 		});
 	}
 
@@ -665,8 +767,13 @@ function normalize(r) {
 		if (!netdev(p) || type(v) != 'object' || !int_in(v.hosts, 1, MAX_WIRED))
 			continue;
 
+		// the switch chip's own counters (#156), both or neither; a
+		// report from before them has none
+		let hr = int_in(v.hw_rx_bytes, 0, MAX_BYTES), ht = int_in(v.hw_tx_bytes, 0, MAX_BYTES);
+
 		out.ports[p] = { speed: int_in(v.speed, 1, 1000000), rx_bytes: int_in(v.rx_bytes, 0, MAX_BYTES),
-			tx_bytes: int_in(v.tx_bytes, 0, MAX_BYTES), hosts: v.hosts };
+			tx_bytes: int_in(v.tx_bytes, 0, MAX_BYTES), hosts: v.hosts,
+			...((hr != null && ht != null) ? { hw_rx_bytes: hr, hw_tx_bytes: ht } : {}) };
 		nports++;
 	}
 
@@ -699,6 +806,20 @@ function rate(now_b, prev_b, dt) {
 	return (d <= MAX_STEP) ? int(d * 8 / dt) : null;
 }
 
+// a port's [ rx, tx ] bit/s between two reports: from the switch chip's
+// counters where both carry them, from the kernel's where neither does,
+// and none where one does and the other does not (#156): two sources
+// never make one rate
+function port_rate(p, q, dt) {
+	let hw = (p.hw_rx_bytes != null);
+
+	if (q && (q.hw_rx_bytes != null) != hw)
+		return [ null, null ];
+
+	return hw ? [ rate(p.hw_rx_bytes, q?.hw_rx_bytes, dt), rate(p.hw_tx_bytes, q?.hw_tx_bytes, dt) ]
+		: [ rate(p.rx_bytes, q?.rx_bytes, dt), rate(p.tx_bytes, q?.tx_bytes, dt) ];
+}
+
 // what the dashboard gets of a report (normalize's), with rates against
 // the one before it dt seconds earlier (dt 0: none yet)
 function view(r, prev, dt) {
@@ -708,21 +829,20 @@ function view(r, prev, dt) {
 		pst[x.mac] = x;
 
 	return {
-		name: r.name, model: r.model, uptime: r.uptime, mac: r.mac,
+		name: r.name, model: r.model, uptime: r.uptime, mac: r.mac, macs: r.macs,
 		ssids: map(r.ssids, (x) => ({ ifname: x.ifname, bssid: x.bssid, ssid: x.ssid, freq: x.freq, channel: x.channel, band: band(x.freq) })),
 		stations: map(r.stations, (x) => ({
 			mac: x.mac, ifname: x.ifname, signal: x.signal, rxRate: x.rx_rate, txRate: x.tx_rate,
 			rx: rate(x.rx_bytes, pst[x.mac]?.rx_bytes, dt), tx: rate(x.tx_bytes, pst[x.mac]?.tx_bytes, dt),
-			connected: x.connected
+			connected: x.connected, rxPhy: x.rx_phy, txPhy: x.tx_phy
 		})),
 		// a port's traffic is its host's only when the host has it alone
 		wired: map(r.wired, (x) => {
-			let p = r.ports[x.port], q = pport[x.port], one = (p.hosts == 1);
+			let p = r.ports[x.port], q = pport[x.port], one = (p.hosts == 1), b = one ? port_rate(p, q, dt) : [ null, null ];
 
-			return { mac: x.mac, port: x.port, speed: p.speed,
-				rx: one ? rate(p.rx_bytes, q?.rx_bytes, dt) : null, tx: one ? rate(p.tx_bytes, q?.tx_bytes, dt) : null };
+			return { mac: x.mac, port: x.port, speed: p.speed, rx: b[0], tx: b[1] };
 		})
 	};
 }
 
-export { MAX_APS, MAX_ROUTERS, MAX_CODE, COMMENT, key, name, name_of, id, addr, mac, net, port, router_code, ap_code, parse_router, parse_ap, auth_line, parse_auth_line, aps, network_of, net_of, network_named, find_addrs, next_addr, own_file, fetch_error, state, moved, band, parseable, normalize, view };
+export { MAX_APS, MAX_ROUTERS, MAX_CODE, COMMENT, key, name, name_of, id, addr, mac, net, port, router_code, ap_code, parse_router, parse_ap, auth_line, parse_auth_line, forced_listener, aps, network_of, net_of, network_named, find_addrs, next_addr, own_file, fetch_error, state, moved, band, parseable, normalize, view };

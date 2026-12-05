@@ -4,10 +4,10 @@
 
 | Version | OpenWrt | Supported |
 |---|---|---|
-| 1.1.x | 25.12 | Yes |
-| 1.1.x | 24.10 | Yes |
-| 1.1.x | 23.05 and older | No (untested) |
-| 1.0.x | any | No: update to 1.1 |
+| 1.3.x | 25.12 | Yes |
+| 1.3.x | 24.10 | Yes |
+| 1.3.x | 23.05 and older | No (untested) |
+| 1.2.x and older | any | No: update to 1.3 |
 
 Fixes go into the latest release. Only the newest release is supported.
 
@@ -25,7 +25,9 @@ without any details of the problem.
 Please include:
 
 - the affected package (`luci-theme-vantage`, `luci-app-vantage`,
-  `luci-app-vantage-aps` or the dev tooling) and version, and your
+  `luci-app-vantage-aps`, `luci-app-vantage-traffic`,
+  `luci-app-vantage-tailscale` or the dev tooling)
+  and version, and your
   OpenWrt version
 - what an attacker can do, and what they need first (logged in or not,
   on the LAN, a Wi-Fi client, a limited LuCI user, ...)
@@ -43,12 +45,30 @@ In scope:
 - the rpcd ACLs: permissions broader than documented, or writes outside
   `/etc/config/vantage` (the dashboard) and `/etc/config/vantage_theme`
   (the theme)
+- the dashboard's one plugin that starts a program, `luci.vantage.ports`:
+  starting anything but `/usr/sbin/ethtool -S` with the name of one of
+  the device's own DSA ports, or `/sbin/swconfig dev <switch> port
+  <number> get mib` for the WAN port of a switch `/etc/board.json` names (through
+  `popen`, which hands that line to `/bin/sh -c`), or anything a caller
+  sends reaching either command line
 - the optional access point add-on (`luci-app-vantage-aps`): a router's
   key doing more on an access point than fetching its report, a router
   accepting another device's report as a paired access point's, pairing
   without the add-on's permission, or its writes going beyond
   `/etc/vantage`, its own lines of `/etc/dropbear/authorized_keys`, its
   service's boot links and `/var/run/vantage-collector`
+- the optional per-device traffic add-on (`luci-app-vantage-traffic`):
+  its answer giving away more than a MAC and byte counts per device (an
+  address of either end), the call answered without its permission, its
+  state in `/var/run/vantage-traffic` readable by another account, or
+  the add-on writing anything else on the device
+- the optional Tailscale tile (`luci-app-vantage-tailscale`): its
+  service (which runs as root) changing anything of Tailscale's, sending
+  tailscaled anything but its one status request, a caller's input
+  reaching tailscaled, passing on the login link, a key, an endpoint or
+  text of another device's choosing, the tile answered without its
+  permission, another account able to publish its object, or the add-on
+  writing anything on the device
 - packaging: the install and removal scripts, file permissions
 - the dev tooling that handles recorded device data (`dev/replay/`),
   for example real identifiers leaking into demo output or the
