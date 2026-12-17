@@ -6,7 +6,7 @@ things at more length.
 
 ## The project
 
-Five OpenWrt 25.12 LuCI packages (a theme, a dashboard and three optional
+Six OpenWrt 25.12 LuCI packages (a theme, a dashboard and four optional
 add-ons to it) plus offline tooling. No npm, no
 `package.json`, no build step for the UI: the files under `htdocs/` and
 `ucode/` ship as they are.
@@ -14,15 +14,19 @@ add-ons to it) plus offline tooling. No npm, no
 | Path | What |
 |---|---|
 | `luci-theme-vantage/` | Theme: ucode templates (`ucode/template/themes/vantage/*.ut`), CSS and icons (`htdocs/luci-static/vantage/`), shell script (`htdocs/luci-static/resources/menu-vantage.js`, `vantage-theme/host.js`), `root/etc/uci-defaults/30_luci-theme-vantage`, `postrm` in the `Makefile` |
-| `luci-app-vantage/` | Dashboard at `admin/dashboard`: views (`htdocs/.../view/vantage/overview.js`; `firewall.js`, the Network → Firewall → Overview tab), modules (`htdocs/.../vantage/*.js`), `app.css`, menu entry, rpcd ACL (`root/usr/share/rpcd/acl.d/`), rpcd ucode plugin `luci.vantage` (`root/usr/share/rpcd/ucode/luci.vantage`), executable rpcd plugin `luci.vantage.ports` (`root/usr/libexec/rpcd/luci.vantage.ports`: a DSA switch's own port counters, through `ethtool`), default `/etc/config/vantage`, `root/etc/uci-defaults/30_luci-app-vantage` (removes the packaged copy an upgrade leaves beside it) |
+| `luci-app-vantage/` | Dashboard at `admin/dashboard`: views (`htdocs/.../view/vantage/overview.js` coordinator/RPC/polling; `firewall.js`, the Network → Firewall → Overview tab), native LuCI `baseclass` modules (`htdocs/.../vantage/*.js`, including UI feature modules `kit.js`, `grid.js`, `hero.js`, `chart.js`, `clients.js`, `drawer.js` exposing plain `.methods` maps), `app.css`, menu entry, rpcd ACL (`root/usr/share/rpcd/acl.d/`), rpcd ucode plugin `luci.vantage` (`root/usr/share/rpcd/ucode/luci.vantage`), executable rpcd plugin `luci.vantage.ports` (`root/usr/libexec/rpcd/luci.vantage.ports`: a DSA switch's own port counters, through `ethtool`), default `/etc/config/vantage`, `root/etc/uci-defaults/30_luci-app-vantage` (removes the packaged copy an upgrade leaves beside it) |
 | `luci-app-vantage-aps/` | Optional add-on: the access points a router's dashboard shows, read over SSH. Pairing page (`htdocs/.../view/vantage/aps.js`, Network → Access points), rpcd ucode plugin `luci.vantage.pair` (`root/usr/share/rpcd/ucode/luci.vantage-pair`), shared checks (`root/usr/share/ucode/vantage/aps.uc`), the collector daemon and the report command (`root/usr/libexec/vantage/`), init script, its own ACL groups and catalogue |
 | `luci-app-vantage-traffic/` | Optional, experimental add-on: per-device traffic from the router's connection tracking. Executable rpcd plugin `luci.vantage.traffic` (`root/usr/libexec/rpcd/luci.vantage.traffic`, a ucode script rpcd runs as a process), its removal script (`postrm` in the `Makefile`), its own ACL group and catalogue; nothing in `htdocs/` (the dashboard draws it); `dev/traffic/bench.uc` measures a read on a device |
 | `luci-app-vantage-tailscale/` | Optional add-on: a provider tile (`docs/TILES.md`) with the router's tailnet. Its service (`root/usr/libexec/vantage/tailnet`, ucode under procd as root, `root/etc/init.d/vantage-tailnet`) publishes `vantage.tile.tailnet`; its module (`root/usr/share/ucode/vantage/tailnet.uc`) reads tailscaled's LocalAPI and makes the tile; the tile's ACL group (`vantage-tile-tailnet`), its removal script (`postrm` in the `Makefile`) and catalogue; no rule of ubusd's; nothing in `htdocs/` |
+| `luci-app-vantage-updater/` | Optional add-on: in-LuCI updater (`htdocs/.../view/vantage/updater.js`, System → Vantage Updates) for already-installed Vantage packages from the router's configured signed `apk`/`opkg` repository. Pure module (`root/usr/share/ucode/vantage/updater.uc`), executable rpcd plugin `luci.vantage.updater` (`root/usr/libexec/rpcd/luci.vantage.updater`), detached worker (`root/usr/libexec/vantage/updater-worker`), admin-only ACL group (`luci-app-vantage-updater`), `postrm` in the `Makefile` and catalogue |
 | `dev/replay/` | Offline LuCI server that replays a recording; see its README |
+| `dev/e2e/` | Self-contained synthetic LuCI harness (`harness.js`) and real-browser E2E/geometry runner (`run.js`: Playwright in CI, built-in Chromium CDP locally) |
+| `dev/verify.sh` | Single-command runner for unit tests, `update.sh --check`, all four security checks and optional `--e2e` |
 | `dev/build/` | `sdk-build.sh`: reproducible build in the OpenWrt SDK image (podman) |
 | `dev/icons/build.js` | Generates the status icon set; edit the generator, not the SVGs |
-| `dev/i18n/` | `update.sh`: translation templates and catalogues (`po/`) with LuCI's i18n tools; `catalog.js`: LuCI's catalogue format (tests, replay `--lang`) |
-| `tests/`, `security-tests/` | `node:test` suite and the four security checks |
+| `dev/icons/app-icons.js` | Draws the home screen icons (manifest PNGs, `apple-touch-icon.png`) from `logo.svg`; regenerate, don't edit the PNGs |
+| `dev/i18n/` | `update.sh`: translation templates and catalogues (`po/`, file-only `#:` locations) with LuCI's i18n tools; `catalog.js`: LuCI's catalogue format (tests, replay `--lang`) |
+| `tests/`, `security-tests/` | `node:test` suite (shared DOM stub `tests/dom-stub.js`, `tests/frame-discipline.test.js`, `tests/modules.test.js`) and the four security checks |
 | `prototypes/` | Design references. Do not edit or ship them |
 | `docs/` | `SPEC.md` (product), `luci-contract.md` (what LuCI needs from a theme), `INSTALL.md`, `TILES.md` (provider tiles, experimental) |
 
@@ -134,7 +138,17 @@ add-ons to it) plus offline tooling. No npm, no
    (`vantage-tile-tailnet`). `test_acl_policy.js` pins the service, the
    request, every line that reads a field, the absence of a ubusd rule
    and of a user, and every signal the package sends (rpcd's hangup on
-   removal alone).
+   removal alone). The updater add-on (`luci-app-vantage-updater`) is for
+   administrators only, behind its own group (`luci-app-vantage-updater`),
+   and runs only `/usr/bin/apk` or `/bin/opkg` (never `--allow-untrusted`
+   or `--force-*`) for already-installed allowlisted `luci-(theme|app|i18n)-vantage*`
+   packages. Only `upgrade` accepts a browser argument, the confirmation ID
+   issued locally by the last successful check. No browser input reaches
+   the command line. The updater keeps its state in
+   `/var/run/vantage-updater` (root's, 0700, files 0600), and its worker
+   clears only regular files under `/tmp/luci-indexcache*` and
+   `/tmp/luci-modulecache`; `test_acl_policy.js` pins its ACL, menu, view,
+   module, plugin, worker and `postrm`.
 7. **Theme and app stay independent.** The app is styled only through the
    theme's `--v-*` custom properties, each with a fallback, and its classes
    are `vt-*` scoped under `.vt-app`. The theme doesn't style app
@@ -175,15 +189,18 @@ only changes an in-memory overlay. Pick a free port. The replay listens on
 
 ## Verify
 
-Run all of these before you call a change done:
+Run `./dev/verify.sh` (or every check below) before you call a change done:
 
 ```sh
+./dev/verify.sh               # runs unit tests, i18n check and all four security checks (--e2e adds browser checks)
+
 node --test tests/            # UCODE=/path/to/ucode also runs the real rpcd plugin
 dev/i18n/update.sh --check    # translation templates match the sources
 node security-tests/check_dom_sinks.js
 node security-tests/test_templates.js
 node security-tests/test_acl_policy.js
 node security-tests/check_private_addresses.js --require-mirror --mirror ../vantage-mirror
+node dev/e2e/run.js           # real-browser geometry & interaction checks
 ```
 
 Leave out `--require-mirror --mirror ...` only when there is no mirror
@@ -225,7 +242,8 @@ the result.
   Catalogues are `luci-app-vantage/po/<lang>/vantage.po`,
   `luci-app-vantage-aps/po/<lang>/vantage-aps.po`,
   `luci-app-vantage-traffic/po/<lang>/vantage-traffic.po`,
-  `luci-app-vantage-tailscale/po/<lang>/vantage-tailscale.po` and
+  `luci-app-vantage-tailscale/po/<lang>/vantage-tailscale.po`,
+  `luci-app-vantage-updater/po/<lang>/vantage-updater.po` and
   `luci-theme-vantage/po/<lang>/vantage-theme.po`; nothing else goes in
   `po/`.
 - Comments are short and say why, not what.

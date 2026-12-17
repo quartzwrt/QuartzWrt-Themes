@@ -22,7 +22,7 @@ QuartzWrt 自有主题 [Quartz](https://github.com/quartzwrt/QuartzWrt-Packages/
 | `luci-theme-7dollar` | [itsmaiGe/luci-theme-7dollar](https://github.com/itsmaiGe/luci-theme-7dollar) | Apache-2.0 |
 | `luci-theme-aurora` + `luci-app-aurora-config` | [eamonxg/luci-theme-aurora](https://github.com/eamonxg/luci-theme-aurora) | Apache-2.0 |
 
-锁定 commit、排除项与避撞规则见 [`docs/FORKS.md`](docs/FORKS.md)。Vantage 当前按 **5 个包**收录（含 tailscale / traffic 扩展）。
+锁定 commit、排除项与避撞规则见 [`docs/FORKS.md`](docs/FORKS.md)。Vantage 当前按 **6 个包**收录（含 tailscale / traffic / updater 扩展）。
 
 ## 范围与边界
 

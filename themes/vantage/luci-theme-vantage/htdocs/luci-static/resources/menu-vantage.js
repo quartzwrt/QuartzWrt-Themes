@@ -65,7 +65,7 @@ const MOTION_EVENT = 'vantage:tick';
    key, also what the dashboard reads under another theme) counts until
    the router has one. */
 /* this package's version, as its Makefile has it (tests/version.test.js) */
-const VERSION = '1.3.1';
+const VERSION = '1.3.9';
 /* Check for updates (Appearance): when asked, and never on its own unless
    the daily check below is on, the browser reads the project's 24.10
    package list on GitHub Pages (the same release as 25.12's), without
@@ -102,7 +102,10 @@ const LOOK = {
 	units: { own: 'vantage.units.own', before: 'vantage.units', ok: [ 'bits', 'bytes' ] },
 	/* how often the dashboard rates the clients it can rate faster, in
 	   seconds (#178); it reads data-vt-rates at each step */
-	rates: { own: 'vantage.rates.own', before: 'vantage.rates', ok: [ '5', '2' ] }
+	rates: { own: 'vantage.rates.own', before: 'vantage.rates', ok: [ '5', '2' ] },
+	/* the size of everything, in percent of the browser's own text size
+	   (vantage.css, html; text.js) */
+	text: { own: 'vantage.text.own', before: 'vantage.text', ok: [ '100', '125', '150', '200' ] }
 };
 const LOOK_SYNC = 'vantage.look';         /* another tab saved one: { name, value } */
 const LOOK_LOCK = 'vantage.look.save';    /* one tab saves at a time (lookWrite) */
@@ -158,6 +161,7 @@ const ICONS = {
 	generic: [ [ 'circle', { cx: '12', cy: '12', r: '8' } ], [ 'circle', { cx: '12', cy: '12', r: '2.2' } ] ],
 	page: [ [ 'path', { d: 'M7 3.5h6.5l4.5 4.5v12.5H7z' } ], [ 'path', { d: 'M13.5 3.5V8H18' } ] ],
 	caret: [ [ 'path', { d: 'm9 6 6 6-6 6' } ] ],
+	back: [ [ 'path', { d: 'm15 6-6 6 6 6' } ] ],
 	down: [ [ 'path', { d: 'm6 9 6 6 6-6' } ] ],
 	search: [ [ 'circle', { cx: '11', cy: '11', r: '6.5' } ], [ 'path', { d: 'm16 16 4.5 4.5' } ] ],
 	sun: [ [ 'circle', { cx: '12', cy: '12', r: '4' } ], [ 'path', { d: 'M12 2.5v2M12 19.5v2M4.6 4.6 6 6M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4 6 18M18 6l1.4-1.4' } ] ],
@@ -167,6 +171,14 @@ const ICONS = {
 	info: [ [ 'circle', { cx: '12', cy: '12', r: '8.5' } ], [ 'path', { d: 'M12 11v5.5' } ], [ 'circle', { cx: '12', cy: '7.75', r: '.6' } ] ],
 	more: [ [ 'circle', { cx: '5.5', cy: '12', r: '.9' } ], [ 'circle', { cx: '12', cy: '12', r: '.9' } ], [ 'circle', { cx: '18.5', cy: '12', r: '.9' } ] ]
 };
+
+/* opened from the home screen as an app (manifest.json: standalone; iOS
+   sets navigator.standalone): the window has no browser bar, so no back
+   button but the page's. minimal-ui keeps the browser's. */
+function isStandalone(win) {
+	const mode = q => !!(win.matchMedia && win.matchMedia(q).matches);
+	return mode('(display-mode: standalone)') || mode('(display-mode: fullscreen)') || win.navigator.standalone === true;
+}
 
 function iconFor(name) {
 	if (/overview|dashboard|home/.test(name)) return 'dashboard';
@@ -228,9 +240,11 @@ function svgEl(tag, attrs) {
 	return el;
 }
 
+/* an icon of the theme's: its size is in the stylesheet's units, which
+   reads it from the width attribute (vantage.css, svg.vt-svg) */
 function svg(name, size) {
 	const s = svgEl('svg', {
-		'viewBox': '0 0 24 24', 'width': size || 20, 'height': size || 20, 'aria-hidden': 'true', 'focusable': 'false'
+		'viewBox': '0 0 24 24', 'width': size || 20, 'height': size || 20, 'class': 'vt-svg', 'aria-hidden': 'true', 'focusable': 'false'
 	});
 	(ICONS[name] || ICONS.generic).forEach(part => s.appendChild(svgEl(part[0], part[1])));
 	return s;
@@ -356,6 +370,7 @@ function setLookAttr(root, name, value) {
 	else if (name === 'brand') root.setAttribute('data-vt-look-brand', value);
 	else if (name === 'units') root.setAttribute('data-vt-look-units', value);
 	else if (name === 'rates') root.setAttribute('data-vt-look-rates', value);
+	else if (name === 'text') root.setAttribute('data-vt-look-text', value);
 }
 function storageSet(k, v) { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) {} }
 
@@ -558,6 +573,39 @@ function nowrapTitles(tr, lang) {
 		const s = tr(t);
 		if (typeof s === 'string' && s !== t && s.trim()) out.add(titleKey(s, lang));
 	});
+	return out;
+}
+
+/* Is a table in a scroller of its own, below root (the page's content)?
+   The table or an ancestor that scrolls or cuts what it holds is what
+   its sticky header is placed in, in place of the page: vantage.css
+   keeps the header under the top bar by --stick-top, and in such a box
+   that pushed it down over the first rows (#206) */
+function ownScroller(table, root, styleOf) {
+	for (let p = table; p && p !== root; p = p.parentElement) {
+		const s = styleOf(p);
+		if (/auto|scroll|hidden/.test(s.overflowX + ' ' + s.overflowY)) return true;
+	}
+	return false;
+}
+
+/* The tables a batch of DOM changes may have put in another place, for
+   ownScroller to be asked again: those in a subtree that came (a table
+   that is moved brings the answer of where it was) and those at or under
+   an element whose class or style changed (either can make it a scroller,
+   or stop it being one). Rows and cell text that come and go name none,
+   so a page that polls keeps its answers. */
+function staleTables(records) {
+	const out = new Set();
+	const under = el => {
+		if (el.nodeType !== 1) return;
+		if (el.matches('table, .table')) out.add(el);
+		el.querySelectorAll('table, .table').forEach(t => out.add(t));
+	};
+	for (const r of records) {
+		if (r.type === 'attributes') under(r.target);
+		else if (r.type === 'childList') r.addedNodes.forEach(under);
+	}
 	return out;
 }
 
@@ -1026,7 +1074,8 @@ function setupChannelAnalysis() {
 				Array.prototype.map.call(svg.querySelectorAll(':scope > g > text.v-ca-label'), t => {
 					if (t.hasAttribute('transform')) t.removeAttribute('transform');
 					const b = t.getBBox();
-					const dx = Math.min(0, right - (b.x + b.width));   /* keep it inside the plot */
+					/* keep it inside the plot; one wider than the plot keeps its beginning */
+					const dx = Math.max(Math.min(0, right - (b.x + b.width)), Math.min(0, 4 - b.x));
 					return { t, x: b.x + dx, dx, y: b.y, w: b.width, h: b.height };
 				}).filter(l => l.w > 0).sort((a, b) => a.y - b.y || a.x - b.x).forEach(l => {
 					let dy = 0;
@@ -1100,14 +1149,16 @@ function setupNftFlow() {
 return baseclass.extend({
 	__init__() {
 		this.root = document.documentElement;
-		this.mqMobile = window.matchMedia('(max-width: 720px)');
-		this.mqNarrow = window.matchMedia('(max-width: 900px)');
+		/* the stylesheet's widths, which count in the Text size (text.js) */
+		this.mqMobile = window.vantageText.media('(max-width: 720px)');
+		this.mqNarrow = window.vantageText.media('(max-width: 900px)');
 		this.closeTimer = null;
 		this.openTimer = null;
 		this.entries = [];
 		this.trail = { all: new Set(), page: new Set() };
 
 		this.setupTheme();
+		this.setupStandalone();
 		this.setupIndicators();
 		this.setupNumerals();
 		this.setupForms();
@@ -1136,6 +1187,7 @@ return baseclass.extend({
 			this.dashboardGroups().forEach(g => this.appear.insertBefore(g, this.appearUnfocused));
 			this.syncAppearance();
 		}
+		if (this.updateOut && !this.updateOut.hidden && this.updateShown) this.tellNewer(this.updateOut, this.updateShown);
 		this.dp = (L.env.dispatchpath || []).slice();
 		this.missing = notFound(L.env.nodespec);
 
@@ -1477,7 +1529,9 @@ return baseclass.extend({
 		fly.setAttribute('role', 'region');
 		fly.setAttribute('aria-labelledby', 'vt-fly-title');
 
-		const x = Math.max(8, Math.min(btn.getBoundingClientRect().left - 8, window.innerWidth - 328));
+		/* kept inside the window: the dropdown is 20rem at its widest (vantage.css, .vt-flyout.is-switch) */
+		const rem = parseFloat(window.getComputedStyle(this.root).fontSize) || 16;
+		const x = Math.max(8, Math.min(btn.getBoundingClientRect().left - 8, window.innerWidth - 20 * rem - 8));
 		fly.style.setProperty('--x', x.toFixed(0) + 'px');
 		fly.classList.add('is-switch');
 		btn.setAttribute('aria-expanded', 'true');
@@ -1871,6 +1925,11 @@ return baseclass.extend({
 		const dark = pref === 'dark' || (pref === 'auto' && sysDark);
 		this.root.setAttribute('data-darkmode', dark ? 'true' : 'false');
 		this.root.setAttribute('data-theme', pref);
+		/* the browser's own bars (an app window's title bar, Android's status
+		   bar) in the page's --bg, the pick's and not only the system's */
+		const bar = document.querySelector('meta[name="theme-color"]');
+		const bg = window.getComputedStyle(this.root).getPropertyValue('--bg').trim();
+		if (bar && bg && bar.getAttribute('content') !== bg) bar.setAttribute('content', bg);
 
 		/* the switch shows the pick (auto, sun, moon) and cycles: auto, the
 		   look the system doesn't have, the one it has, auto again, so the
@@ -2004,6 +2063,32 @@ return baseclass.extend({
 		this.syncAppearance();
 	},
 
+	textPref() {
+		return this.lookPref('text');
+	},
+
+	setTextPref(pref) {
+		this.setLook('text', pref, () => this.applyText());
+	},
+
+	/* the stylesheet scales every length by data-vt-text; text.js then
+	   scales the window widths of the media conditions, and whatever lays
+	   itself out when the window changes does so again. That resize
+	   closes what hangs off the page; Appearance, where the pick is
+	   made, opens again under its button's new place with the focus
+	   where it was, so the sizes can be tried one after the other */
+	applyText() {
+		const v = this.textPref();
+		if (this.root.getAttribute('data-vt-text') !== v) {
+			const btn = this.appearBtn, at = document.activeElement;
+			this.root.setAttribute('data-vt-text', v);
+			window.vantageText.apply();
+			window.dispatchEvent(new Event('resize'));
+			if (btn && btn.isConnected && btn.getClientRects().length) this.openAppearance(btn, at);
+		}
+		this.syncAppearance();
+	},
+
 	ratesPref() {
 		return this.lookPref('rates');
 	},
@@ -2062,6 +2147,7 @@ return baseclass.extend({
 			this.applyUnfocused();
 			this.applyUnits();
 			this.applyRates();
+			this.applyText();
 			this.applyBrand();
 		});
 		/* the dashboard's own picker (Customize), saved as Appearance's */
@@ -2088,6 +2174,7 @@ return baseclass.extend({
 		this.applyUnfocused();
 		this.applyUnits();
 		this.applyRates();
+		this.applyText();
 		this.applyBrand();
 		this.applyUpdate();
 	},
@@ -2100,7 +2187,7 @@ return baseclass.extend({
 	   scrolling the page close it. */
 	/* one of Appearance's radio groups */
 	appearGroup(name, legend, opts, set) {
-		const look = { 'vt-colour': 'theme', 'vt-logo-name': 'brand', 'vt-login': 'login', 'vt-backdrop': 'backdrop', 'vt-units': 'units', 'vt-rates': 'rates', 'vt-power': 'power', 'vt-unfocused': 'unfocused' }[name];
+		const look = { 'vt-colour': 'theme', 'vt-text': 'text', 'vt-logo-name': 'brand', 'vt-login': 'login', 'vt-backdrop': 'backdrop', 'vt-units': 'units', 'vt-rates': 'rates', 'vt-power': 'power', 'vt-unfocused': 'unfocused' }[name];
 		return E('fieldset', { 'class': 'vt-appear-set' }, [
 			E('legend', {}, [ legend ]),
 			E('div', { 'class': 'vt-appear-track' }, opts.map(o => {
@@ -2113,6 +2200,28 @@ return baseclass.extend({
 				return E('label', { 'class': 'vt-appear-opt' }, [ input ].concat(o[2] ? [ svg(o[2], 16) ] : [], [ E('span', { 'data-text': o[1] }, [ o[1] ]) ]));
 			}))
 		]);
+	},
+
+	/* Text size, with a line under it where the window holds the size down */
+	textGroup() {
+		const set = this.appearGroup('vt-text', _('Text size'), [ [ '100', '1×' ], [ '125', '1.25×' ], [ '150', '1.5×' ], [ '200', '2×' ] ], v => this.setTextPref(v));
+		set.setAttribute('aria-describedby', 'vt-text-help');
+		/* the browser's own text size, to compare with (vantage.css) */
+		this.textProbe = set.appendChild(E('span', { 'class': 'vt-text-probe', 'aria-hidden': 'true' }));
+		this.textNote = set.appendChild(E('p', { 'class': 'vt-appear-note', 'id': 'vt-text-help', 'hidden': 'hidden' }));
+		return set;
+	},
+
+	/* A narrow window holds the size down so the page keeps the width its
+	   layout needs (vantage.css, html): the line says what the pick
+	   comes to there, in tenths, rounded down */
+	syncTextNote() {
+		if (!this.textNote) return;
+		const base = parseFloat(window.getComputedStyle(this.textProbe).fontSize), now = parseFloat(window.getComputedStyle(this.root).fontSize);
+		const held = base > 0 && now > 0 && now < base * this.textPref() / 100 - 0.05;
+		const note = held ? _('This window is too narrow for more than %s×.').format(String(Math.floor(now / base * 10) / 10)) : '';
+		if (this.textNote.textContent !== note) this.textNote.textContent = note;
+		this.textNote.hidden = !note;
 	},
 
 	/* the network path's group, once the menu says the dashboard is here */
@@ -2147,6 +2256,7 @@ return baseclass.extend({
 			group('vt-colour', _('Colour theme'), [
 				[ 'auto', _('Auto', 'vantage-theme'), 'auto' ], [ 'light', _('Light', 'vantage-theme'), 'sun' ], [ 'dark', _('Dark', 'vantage-theme'), 'moon' ]
 			], v => this.setTheme(v)),
+			this.textGroup(),
 			group('vt-logo-name', _('Next to the logo'), [
 				[ 'none', _('Logo only') ], [ 'hostname', _('Hostname') ], [ 'model', _('Model') ]
 			], v => this.setBrandPref(v)),
@@ -2195,11 +2305,88 @@ return baseclass.extend({
 		return E('a', { 'href': 'https://github.com/anothaDev/luci-theme-vantage/releases/latest', 'target': '_blank', 'rel': 'noopener noreferrer' }, [ label ]);
 	},
 
-	/* "Version 1.0.17 is available. What's new" */
+	hasMenuPage(cat, page) {
+		const c = this.admin && this.admin.children && this.admin.children[cat];
+		return !!(c && ui && ui.menu && typeof ui.menu.getChildren === 'function' && ui.menu.getChildren(c).some(p => p.name === page));
+	},
+
+	softwarePage() {
+		if (this.hasMenuPage('system', 'package-manager')) return 'package-manager';
+		if (this.hasMenuPage('system', 'opkg')) return 'opkg';
+		return null;
+	},
+
+	pkgManager() {
+		if (this.hasMenuPage('system', 'package-manager')) return 'apk';
+		if (this.hasMenuPage('system', 'opkg')) return 'opkg';
+		const ver = this.board && this.board.release && typeof this.board.release.version === 'string' ? this.board.release.version : '';
+		return /^(23\.05|24\.10)\b/.test(ver) ? 'opkg' : 'apk';
+	},
+
+	upgradeCommand() {
+		const pkgs = [ 'luci-theme-vantage' ];
+		if (this.hasDashboard()) pkgs.push('luci-app-vantage');
+		if (this.hasMenuPage('network', 'vantage_aps')) pkgs.push('luci-app-vantage-aps');
+		if (this.hasMenuPage('system', 'vantage_updater')) pkgs.push('luci-app-vantage-updater');
+		if (this.pkgManager() === 'opkg') return 'opkg update && opkg upgrade ' + pkgs.join(' ');
+		/* Only file installs need their hash replaced. Respect version constraints
+		   and stop if a menu entry outlived its package. */
+		return 'apk update && (for p in ' + pkgs.join(' ') +
+			'; do apk info -e "$p" >/dev/null || exit 1; if grep -q "^$p><" /etc/apk/world; ' +
+			'then apk add --upgrade -- "$p"; else apk upgrade -- "$p"; fi || exit 1; done)';
+	},
+
+	copyCommand(text, btn) {
+		const fallback = () => {
+			let ok = false;
+			if (!document.body || !document.execCommand) return false;
+			const ta = E('textarea', { 'class': 'vt-copy-probe', 'readonly': '', 'tabindex': '-1', 'aria-hidden': 'true' }, [ text ]);
+			document.body.appendChild(ta);
+			try {
+				ta.focus();
+				ta.select();
+				ok = document.execCommand('copy') === true;
+			} catch (e) {}
+			if (ta.parentNode) ta.parentNode.removeChild(ta);
+			if (btn && btn.isConnected) btn.focus();
+			return ok;
+		};
+		const done = ok => {
+			clearTimeout(this.copyTimer);
+			btn.textContent = ok ? _('Copied') : _('Not copied');
+			this.copyTimer = setTimeout(() => {
+				if (btn.isConnected) btn.textContent = _('Copy upgrade command');
+			}, 2000);
+		};
+		if (window.isSecureContext && navigator.clipboard && typeof navigator.clipboard.writeText === 'function')
+			navigator.clipboard.writeText(text).then(() => done(true), () => done(fallback()));
+		else done(fallback());
+	},
+
+	/* "Version 1.0.17 is available. What's new" + Software/Updater link + copyable upgrade command */
 	tellNewer(out, latest) {
+		this.updateShown = latest;
 		out.textContent = '';
 		out.appendChild(document.createTextNode(_('Version %s is available.').format(latest) + ' '));
 		out.appendChild(this.releaseLink(_('What\'s new')));
+		const actions = [];
+		const canUrl = typeof L !== 'undefined' && L && typeof L.url === 'function';
+		if (canUrl && this.hasMenuPage('system', 'vantage_updater'))
+			actions.push(E('a', { 'href': L.url('admin', 'system', 'vantage_updater') }, [ _('Open updater') ]));
+		else {
+			const sw = this.softwarePage();
+			if (canUrl && sw) actions.push(E('a', { 'href': L.url('admin', 'system', sw) }, [ _('Software') ]));
+		}
+		const cmd = this.upgradeCommand();
+		const copyBtn = E('button', {
+			'type': 'button', 'class': 'vt-appear-check vt-appear-copy',
+			'title': cmd, 'aria-label': _('Copy upgrade command') + ': ' + cmd
+		}, [ _('Copy upgrade command') ]);
+		copyBtn.addEventListener('click', () => this.copyCommand(cmd, copyBtn));
+		if (actions.length) actions.push(document.createTextNode(' · '));
+		actions.push(copyBtn);
+		out.appendChild(document.createTextNode(' '));
+		out.appendChild(E('span', { 'class': 'vt-appear-actions' }, actions));
 		out.hidden = false;
 	},
 
@@ -2238,17 +2425,19 @@ return baseclass.extend({
 		   and with it the panel's keys */
 		if (btn.getAttribute('aria-disabled') === 'true') return;
 		btn.setAttribute('aria-disabled', 'true');
+		this.updateShown = null;
 		out.textContent = _('Checking…');
 		out.hidden = false;
 		this.askLatest()
 			.then(latest => {
 				if (newerVersion(versionParts(latest), versionParts(VERSION))) this.tellNewer(out, latest);
-				else out.textContent = _('Up to date');
+				else { this.updateShown = null; out.textContent = _('Up to date'); }
 			})
 			/* offline, or a router whose pages forbid the request (a
 			   Content-Security-Policy): the release page still opens */
 			.catch(e => {
 				if (window.console) console.warn('vantage: update check', e);
+				this.updateShown = null;
 				out.textContent = _('Could not check for updates.') + ' ';
 				out.appendChild(this.releaseLink(_('See the latest release')));
 			})
@@ -2298,7 +2487,7 @@ return baseclass.extend({
 		}
 		if (out && latest !== (this.updateTold || null)) {
 			if (latest) this.tellNewer(out, latest);
-			else { out.textContent = ''; out.hidden = true; }
+			else { this.updateShown = null; out.textContent = ''; out.hidden = true; }
 			this.updateTold = latest;
 		}
 		this.syncAppearance();
@@ -2324,8 +2513,9 @@ return baseclass.extend({
 
 	syncAppearance() {
 		if (!this.appear) return;
-		const now = { 'vt-colour': this.themePref(), 'vt-logo-name': this.brandPref(), 'vt-login': this.loginPref(), 'vt-backdrop': this.backdropPref(), 'vt-units': this.unitsPref(), 'vt-rates': this.ratesPref(), 'vt-power': this.powerPref(), 'vt-unfocused': this.unfocusedPref(), 'vt-update': this.updatePref() };
+		const now = { 'vt-colour': this.themePref(), 'vt-text': this.textPref(), 'vt-logo-name': this.brandPref(), 'vt-login': this.loginPref(), 'vt-backdrop': this.backdropPref(), 'vt-units': this.unitsPref(), 'vt-rates': this.ratesPref(), 'vt-power': this.powerPref(), 'vt-unfocused': this.unfocusedPref(), 'vt-update': this.updatePref() };
 		Array.prototype.forEach.call(this.appear.querySelectorAll('input[type="radio"]'), r => { r.checked = (now[r.name] === r.value); });
+		this.syncTextNote();
 		const state = this.lookState();
 		const note = state === 'relogin' ? _('Log in again to save Appearance for every browser.')
 			: state !== 'yes' ? _('Saved in this browser only.')
@@ -2336,7 +2526,8 @@ return baseclass.extend({
 		}
 	},
 
-	openAppearance(btn) {
+	/* `back`: what had the focus before a Text size pick closed the panel (applyText) */
+	openAppearance(btn, back) {
 		this.closeActMenu(false);
 		this.closeHelp(false);
 		const box = this.appearanceEl();
@@ -2354,7 +2545,11 @@ return baseclass.extend({
 		btn.setAttribute('aria-controls', 'vt-appearance');
 		btn.setAttribute('aria-expanded', 'true');
 		this.appearBtn = btn;
-		const on = box.querySelector('input:checked');
+		/* on the first group's pick; opened again, where the reader was:
+		   another group's control if one had the focus, else the picked
+		   size, so the next arrow key is Text size's and not Colour theme's */
+		const on = back && back.name !== 'vt-text' && box.contains(back) ? back
+			: box.querySelector(back ? 'input[name="vt-text"]:checked' : 'input:checked');
 		if (on) on.focus();
 	},
 
@@ -2365,6 +2560,22 @@ return baseclass.extend({
 		this.appear.hidden = true;
 		btn.setAttribute('aria-expanded', 'false');
 		if (refocus && btn.isConnected) btn.focus();
+	},
+
+	/* ------------------------------------------- home screen app */
+
+	/* An app window opened from the home screen has no back button of the
+	   browser's (iOS has no system one either): the top bar gets one, first,
+	   while there is a page to go back to. Up a level is the crumbs'. */
+	setupStandalone() {
+		if (!isStandalone(window)) return;
+		const bar = document.querySelector('.vt-topbar');
+		if (!bar) return;
+		const label = _('Back');
+		const btn = E('button', { 'type': 'button', 'class': 'vt-icon-btn vt-back', 'aria-label': label, 'title': label }, [ svg('back', 18) ]);
+		btn.hidden = window.history.length < 2;
+		btn.addEventListener('click', () => window.history.back());
+		bar.insertBefore(btn, bar.firstChild);
 	},
 
 	/* --------------------------------------------------- host chip */
@@ -2378,6 +2589,11 @@ return baseclass.extend({
 			this.board = board;
 			this.updateTitle();
 			this.applyBrand();
+			/* the name iOS offers for the home screen: this router's, where a
+			   login may see it (the templates carry the generic one) */
+			const appTitle = document.querySelector('meta[name="apple-mobile-web-app-title"]');
+			if (appTitle) appTitle.setAttribute('content', board.hostname);
+			if (this.updateOut && !this.updateOut.hidden && this.updateShown) this.tellNewer(this.updateOut, this.updateShown);
 			if (!chip) return;
 			chip.textContent = '';
 			/* device strings go in as text nodes (E() would parse a string as HTML) */
@@ -2533,12 +2749,27 @@ return baseclass.extend({
 		if (!main || !window.MutationObserver) return;
 		/* the dashboard app sets its own numerals */
 		if (document.body.getAttribute('data-page') === 'admin-dashboard') return;
-		let queued = false;
+		let queued = false, changed = false;
+		const moved = new Set();
 		const skip = 'input,select,textarea,button,.btn,.cbi-button,.cbi-dropdown,img,.ifacebadge,.zonebadge,.cbi-progressbar,table,.table';
 		/* columns of numbers and addresses under a translated title (#111) */
 		const lang = document.documentElement.lang, nowrap = nowrapTitles(_, lang);
+		/* a table in a scroller of its own (#206): looked at when it comes,
+		   and again when the window's size may have changed what scrolls */
+		const own = (again, tables) => (tables || main.querySelectorAll('table, .table')).forEach(t => {
+			if (t._vtOwn !== undefined && !again) return;
+			t._vtOwn = ownScroller(t, main, el => window.getComputedStyle(el));
+			t.classList.toggle('vt-own-scroll', t._vtOwn);
+		});
+		let sized = false;
+		window.addEventListener('resize', () => {
+			if (sized) return;
+			sized = true;
+			window.requestAnimationFrame(() => { sized = false; own(true); });
+		});
 		const scan = () => {
 			queued = false;
+			own(false);
 			main.querySelectorAll('td, .td, .ifacebox-body > span > span').forEach(cell => {
 				if (cell.closest('.vt-app')) return;
 				if (nowrap.size && cell._vtNowrap === undefined) {
@@ -2551,11 +2782,26 @@ return baseclass.extend({
 				cell.classList.toggle('vt-num', !cell.querySelector(skip) && technical(text));
 			});
 		};
-		new MutationObserver(() => {
-			if (queued) return;
+		/* A table that was moved, or sits under a box that may scroll now,
+		   is asked again where its header sticks, and that is all a batch
+		   of class and style changes gets: a box an app animates changes
+		   its style at every frame, and the cells are read only when
+		   something came, went or changed its text. The scan's own marks
+		   are class changes too: one on a cell names no table and asks
+		   for nothing */
+		const step = () => {
+			own(true, moved);
+			moved.clear();
+			if (changed) { changed = false; scan(); }
+			else queued = false;
+		};
+		new MutationObserver(records => {
+			staleTables(records).forEach(t => moved.add(t));
+			if (records.some(r => r.type !== 'attributes')) changed = true;
+			if (queued || !(moved.size || changed)) return;
 			queued = true;
-			window.requestAnimationFrame(scan);
-		}).observe(main, { childList: true, subtree: true, characterData: true });
+			window.requestAnimationFrame(step);
+		}).observe(main, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: [ 'class', 'style' ] });
 		scan();
 	},
 
@@ -2611,7 +2857,7 @@ return baseclass.extend({
 	decorateForms() {
 		/* a view that rewrote a description took its (i) with it: the box
 		   that button opened has nothing to belong to */
-		if (this.helpBtn && !this.helpBtn.isConnected) this.closeHelp(false);
+		if (this.helpBtn && !this.helpBtn.isConnected) this.closeHelp(false, true);
 		document.querySelectorAll('.cbi-value > .cbi-value-title + .cbi-value-field > .cbi-value-description:not(.vt-help-text)')
 			.forEach(desc => this.addFieldHelp(desc));
 		document.querySelectorAll(':is(.cbi-map-descr, .cbi-section-descr):not(:has(> .vt-help))')
@@ -2931,7 +3177,7 @@ return baseclass.extend({
 			}
 			if (!fold) {
 				desc.removeAttribute('data-v-end');
-				if (this.helpBtn === h.btn) this.closeHelp(false);
+				if (this.helpBtn === h.btn) this.closeHelp(false, true);
 				continue;
 			}
 			desc.setAttribute('data-v-end', cut === null ? 'fade' : 'cut');
@@ -2985,10 +3231,13 @@ return baseclass.extend({
 		return (this.helpPop = pop);
 	},
 
+	/* the box is placed by its button: none for a button that went or
+	   stopped showing while the hover waited (a view took it away, its
+	   text fits a line now, its row is hidden) */
 	hoverHelp(btn, desc) {
 		if (this.helpPinned) return;
 		window.clearTimeout(this.helpTimer);
-		this.helpTimer = window.setTimeout(() => { if (btn.isConnected) this.openHelp(btn, desc, false, false); }, this.helpBtn ? 0 : 120);
+		this.helpTimer = window.setTimeout(() => { if (btn.getClientRects().length) this.openHelp(btn, desc, false, false); }, this.helpBtn ? 0 : 120);
 	},
 
 	leaveHelp() {
@@ -3044,8 +3293,12 @@ return baseclass.extend({
 		enter();
 	},
 
-	closeHelp(refocus) {
-		window.clearTimeout(this.helpTimer);
+	/* keepHover: the theme closes the box itself (its button went, or its
+	   text fits a line again). The hover and the leave share one timer,
+	   and a hover that has just started on another button is not the
+	   closed box's to drop */
+	closeHelp(refocus, keepHover) {
+		if (!keepHover) window.clearTimeout(this.helpTimer);
 		const btn = this.helpBtn;
 		if (!btn) return;
 		this.helpBtn = null;

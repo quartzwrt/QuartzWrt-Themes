@@ -13,8 +13,11 @@ var PAGES = {
 	wireless: [ 'admin', 'network', 'wireless' ],
 	processes: [ 'admin', 'status', 'processes' ],
 	mounts: [ 'admin', 'system', 'mounts' ],
-	realtime: [ 'admin', 'status', 'realtime' ]
+	realtime: [ 'admin', 'status', 'realtime' ],
+	syslog: [ 'admin', 'status', 'logs', 'syslog' ]
 };
+/* a restart after a crash stays a warning for a day of uptime */
+var RESTART_S = 86400;
 
 var WEAK_DBM = -75;
 
@@ -31,11 +34,13 @@ return baseclass.extend({
 	/* ------------------------------------------------------------ health */
 
 	/* model + { cpu: { pct, cores } | null, uplinkRate: { rx, tx } | null,
-	   temps: model.temps() | null }
+	   temps: model.temps() | null, crash: model.crash() | null }
 	   (model.wired: no Wi-Fi checks)
 	   -> [ { id, level, title, value, reason, detail, page } ]
 	   value and reason are short enough for a health chip; detail is the
-	   full sentence (tooltip / accessible description). */
+	   full sentence (tooltip / accessible description). sens: the part of
+	   the reason that names a client, sensTip: the detail names something
+	   (both for Hide details for screenshots) */
 	health: function(model, live) {
 		model = model || {};
 		live = live || {};
@@ -63,7 +68,7 @@ return baseclass.extend({
 				detail: (up.speed ? _('%s up at %s').format(up.dev, speedLong(up.speed.mbps)) : _('%s up').format(up.dev)) +
 					(up.gateway ? ', ' + _('gateway %s').format(up.gateway) : '') +
 					(rate ? '; ' + _('now %s down, %s up').format(fmt.bits(rate.rx), fmt.bits(rate.tx)) : ''),
-				page: PAGES.network });
+				page: PAGES.network, sensTip: !!up.gateway });
 		}
 
 		/* CPU */
@@ -98,7 +103,35 @@ return baseclass.extend({
 		if (root) out.push({ id: 'storage', level: root.usedPct >= 95 ? 'err' : root.usedPct >= 85 ? 'warn' : 'ok', title: _('Storage'), value: _('%s used').format(fmt.pct(root.usedPct)),
 			reason: _('%s free').format(fmt.bytes(root.free)), detail: _('%s free on the root filesystem (%s used)').format(fmt.bytes(root.free), fmt.pct(root.usedPct)), page: PAGES.mounts });
 
+		/* restarted by a crash (model.crash): only one in the hour before
+		   this boot, and only for its first day up */
+		var crash = live.crash, last = crash && crash.last;
+		if (last && crash.sinceBoot === true && finite(dev.uptime) && dev.uptime < RESTART_S)
+			out.push({ id: 'restart', level: 'warn', title: _('Restart'), value: _('After a crash'),
+				reason: last.fn ? _('%s in %s').format(this.crashKind(last.kind), last.fn) : this.crashKind(last.kind),
+				detail: _('Restarted after a crash: %s').format(this.crashText(last) + (last.reason ? ' (' + last.reason + ')' : '')), page: PAGES.syslog });
+
 		return out;
+	},
+
+	/* the words for a kind of crash (luci.vantage crash) */
+	crashKind: function(kind) {
+		return { panic: _('Kernel panic'), oops: _('Kernel oops'), bug: _('Kernel bug'), watchdog: _('Watchdog') }[kind] || _('Kernel panic');
+	},
+
+	/* when a crash was, to the minute: the device's local time, as the
+	   device drawer's Local time, or UTC where its time zone is not known */
+	crashWhen: function(last) {
+		if (!last || !finite(last.when)) return fmt.DASH;
+		var s = new Date(last.when * 1000).toISOString().slice(0, 16).replace('T', ' ');
+		return last.utc ? _('%s UTC').format(s) : s;
+	},
+
+	/* 'Kernel oops in fn [module]': a crash's kind and where it was */
+	crashText: function(last) {
+		if (!last) return '';
+		var where = last.fn ? last.fn + (last.module ? ' [' + last.module + ']' : '') : '';
+		return where ? _('%s in %s').format(this.crashKind(last.kind), where) : this.crashKind(last.kind);
 	},
 
 	/* the Wi-Fi and Signal checks, appended to out; an SSID without
@@ -129,14 +162,16 @@ return baseclass.extend({
 		var counted = clients.filter(function(c) { return !quiet[c.mac]; });
 		var weak = links.filter(function(c) { return !quiet[c.mac] && c.signal != null && c.signal < WEAK_DBM; }).sort(function(a, b) { return a.signal - b.signal; });
 		var heard = counted.filter(function(c) { return c.signal != null; }).sort(function(a, b) { return a.signal - b.signal; });
-		if (!clients.length && !weak.length) out.push({ id: 'signal', level: 'info', title: _('Signal'), value: _('No clients'), reason: '', detail: _('No stations are associated right now'), page: PAGES.wireless });
+		if (model.wifiMissing && !clients.length && !weak.length) out.push({ id: 'signal', level: 'info', title: _('Signal'), value: fmt.DASH,
+			reason: _('Client list incomplete'), detail: _('Some devices may be missing'), page: PAGES.wireless });
+		else if (!clients.length && !weak.length) out.push({ id: 'signal', level: 'info', title: _('Signal'), value: _('No clients'), reason: '', detail: _('No stations are associated right now'), page: PAGES.wireless });
 		else if (weak.length) out.push({ id: 'signal', level: 'warn', title: _('Signal'), value: _('%d weak').format(weak.length),
 			/* the level stays in one piece when the line wraps */
 			reason: _('%s · %s').format(weak[0].name, fmt.dbm(weak[0].signal).replace(/ /g, '\u00a0')),
 			detail: _('%s at %s; below %s roaming and throughput suffer').format(weak[0].name, fmt.dbm(weak[0].signal), fmt.dbm(WEAK_DBM)), page: PAGES.wireless,
 			/* one weak client opens its details, several the list of them
 			   (the weakest's details where the layout hides that list) */
-			client: weak[0].mac, list: weak.length > 1 ? 'weak' : null });
+			client: weak[0].mac, list: weak.length > 1 ? 'weak' : null, sens: weak[0].name, sensTip: true });
 		/* all fine: the weakest, which is how close the network is to a problem */
 		else if (!counted.length) out.push({ id: 'signal', level: 'ok', title: _('Signal'), value: fmt.DASH,
 			reason: _('No warnings asked for'), detail: _('Every client here is set not to warn about its signal'), page: PAGES.wireless });
@@ -174,6 +209,8 @@ return baseclass.extend({
 		else if (s < -60) factors.push({ cost: 10, text: _('Good signal %s').format(fmt.dbm(s)), short: _('Good signal') });
 
 		var best = Math.max(c.rx && c.rx.rate || 0, c.tx && c.tx.rate || 0);
+		if (s == null && !best && !(num(c.txPackets) + num(c.txFailed)))
+			return { score: null, level: 'none', grade: _('Not enough data'), short: '', reason: _('No signal, link rate or delivery measurements'), factors: [] };
 		var active = c.inactive == null || c.inactive < 10000;
 		if (best > 0 && best < 20000 && active && s != null && s >= -70)
 			factors.push({ cost: 20, text: _('Low link rate %s despite good signal; interference or an old device').format(fmt.phyRate(best)), short: _('Low link rate for its signal') });
@@ -204,29 +241,45 @@ return baseclass.extend({
 	/* ------------------------------------------------------ top talkers */
 
 	/* clients + rates { mac: { rx, tx } } (AP view: tx = to the client)
-	   -> top n [ { mac, name, down, up, total, share } ] with total > 0.
-	   This device's clients: a paired access point's (c.ap) push none of
-	   them out, and a mesh peer (c.peer) carries its node's traffic, not
-	   its own.
+	   -> top n [ { mac, name, down, up, total, share, pct } ] with total > 0.
+	   pct: the share in whole percentage points, to show: each rounded
+	   down, and the points that leaves handed out by the largest
+	   remainders, the higher row first, so that the rows never add up to
+	   more than 100 (33.5, 33.5 and 33 % read 34, 33 and 33).
+	   This device's clients and its paired access points' (c.ap) alike,
+	   as the Clients list has them (#204); not a mesh peer (c.peer),
+	   which carries its node's traffic, not its own.
 	   hosts + hostRates: the wired hosts that have a rate of their own
-	   (the view's pick: a port to themselves), ranked with the stations
-	   and marked wired. A port counts as a radio does, from this side of
+	   (the view's pick: a port to themselves, here or on a paired access
+	   point), ranked with the stations and marked wired. A port counts as a radio does, from this side of
 	   the link: its tx went to the device, so down is tx in every row */
 	topTalkers: function(clients, rates, n, hosts, hostRates) {
-		var list = [], sum = 0;
+		var list = [], sum = 0, seen = Object.create(null);
 		function add(c, r, wired) {
 			if (!r) return;
 			var down = num(r.tx), up = num(r.rx), total = down + up;
-			if (!(total > 0)) return;
+			/* a device once: its rate is kept by MAC, whichever list has it twice */
+			if (!(total > 0) || seen[c.mac]) return;
+			seen[c.mac] = true;
 			sum += total;
 			var t = { mac: c.mac, name: c.name, down: down, up: up, total: total };
 			if (wired) t.wired = true;
 			list.push(t);
 		}
-		(clients || []).forEach(function(c) { add(c, !c.ap && !c.peer && own(rates, c.mac) ? rates[c.mac] : null, false); });
+		(clients || []).forEach(function(c) { add(c, !c.peer && own(rates, c.mac) ? rates[c.mac] : null, false); });
 		(hosts || []).forEach(function(h) { add(h, own(hostRates, h.mac) ? hostRates[h.mac] : null, true); });
 		list.sort(function(a, b) { return b.total - a.total || (a.mac < b.mac ? -1 : 1); });
-		list.forEach(function(t) { t.share = sum > 0 ? t.total / sum : 0; });
+		var left = 100;
+		list.forEach(function(t) {
+			t.share = sum > 0 ? t.total / sum : 0;
+			t.pct = sum > 0 ? Math.floor(100 * t.total / sum) : 0;
+			left -= t.pct;
+		});
+		/* the remainders in the rates' own units, not as shares: two alike
+		   (57.5 and 42.5 %) stay alike, and the higher row has the point */
+		list.map(function(t, i) { return { t: t, i: i, rest: 100 * t.total - t.pct * sum }; })
+			.sort(function(a, b) { return b.rest - a.rest || a.i - b.i; })
+			.slice(0, Math.max(0, left)).forEach(function(x) { x.t.pct++; });
 		return list.slice(0, n > 0 ? n : 5);
 	},
 
