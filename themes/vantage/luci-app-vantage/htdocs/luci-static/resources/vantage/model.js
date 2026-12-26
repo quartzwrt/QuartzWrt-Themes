@@ -276,6 +276,27 @@ function absorb(x, g) {
 	x.ifaces = g.members.map(function(i) { return i.interface; });
 	return x;
 }
+/* Weights belong to the L3 devices in one IPv4 default, never to the
+   physical ports we take counters from. Suppress the whole set if any
+   participant is missing or down. */
+function routeWeights(lines, kernel) {
+	if (lines.length < 2 || !kernel || lines[0].tunnel) return;
+	var routes = kernel.filter(function(r) { return r && r.family === 4; });
+	if (routes.length !== 1 || routes[0].dev !== null) return;
+	var hops = arr(routes[0].multipath), weights = Object.create(null);
+	if (hops.length < 2 || hops.length > lines.length) return;
+	for (var i = 0; i < hops.length; i++) {
+		var h = hops[i];
+		if (!h || typeof h.dev !== 'string' || !h.dev || weights[h.dev] ||
+		    !finite(h.weight) || h.weight < 1 || h.weight > 256 || h.weight % 1) return;
+		var matches = lines.filter(function(x) { return x.l3dev === h.dev; });
+		if (matches.length !== 1 || !matches[0].up || matches[0].carrier === false) return;
+		weights[h.dev] = h.weight;
+	}
+	if (!weights[lines[0].l3dev]) return;
+	lines.forEach(function(x) { if (weights[x.l3dev]) x.routeWeight = weights[x.l3dev]; });
+}
+
 /* the IPv6 prefixes delegated to an interface (netifd's ipv6-prefix), as
    text, each once; only what reads as one: hex groups and colons, a
    whole prefix length. A line has its own and its other interfaces'
@@ -463,27 +484,36 @@ return baseclass.extend({
 	},
 
 	/* Rates for a set of counters { key: { rx, tx, src, at } } captured at
-	   `at`. Returns { next, rates }; next holds only keys present now, so
-	   the state cannot grow with every station that ever associated. src
+	   `at`. Only keys present now enter next, so state cannot grow
+	   with every station that ever associated. src
 	   names where a key's counters come from (a switch port's: its chip,
 	   'switch', or the kernel, none): a rate is only ever of two readings
 	   of one source, so a key whose source changed starts over. A key with
 	   its own at was read then, on its source's clock (a switch port's:
 	   the device's monotonic clock), and is rated by it, never by when
 	   the reply came in; that clock going back (the device started again)
-	   starts the key over */
-	rates: function(prevMap, counters, at) {
-		var next = Object.create(null), rates = Object.create(null), self = this;
+	   starts the key over. A reset invalidates a displayed rate. A skipped
+	   sample leaves the old baseline and rate valid. */
+	rates: function(prevMap, counters, at, order) {
+		var next = Object.create(null), rates = Object.create(null), reset = Object.create(null), skipped = [], self = this;
 		Object.keys(obj(counters)).forEach(function(k) {
 			var c = counters[k];
 			if (!c) return;
 			var p = own(prevMap, k) ? prevMap[k] : null;
+			/* A faster sampler already saw the reset. Ignore older reads,
+			   then start over without reporting the same reset twice. */
+			if (p && p.resetOrder) {
+				if (order < p.resetOrder) { next[k] = p; return; }
+				p = null;
+			}
 			var cur = { at: finite(c.at) ? c.at : at, rx: num(c.rx), tx: num(c.tx), src: c.src || null };
 			var r = p && (p.src !== cur.src || (finite(c.at) && cur.at < p.at)) ? { state: 'first' } : self.counterRate(p, cur);
 			if (r.state === 'ok') rates[k] = { rx: r.rx, tx: r.tx };
+			else if (r.state === 'skip') skipped.push(k);
+			else if (p) reset[k] = true;
 			next[k] = r.state === 'skip' ? p : cur;
 		});
-		return { next: next, rates: rates };
+		return { next: next, rates: rates, reset: reset, skipped: skipped };
 	},
 
 	/* luci.vantage.traffic hosts (luci-app-vantage-traffic, #110), checked
@@ -1005,6 +1035,7 @@ return baseclass.extend({
 			return m && !names.isMulticastMac(m) && m !== '00:00:00:00:00:00' ? m : null;
 		}
 		function bps(v) { return finite(v) && v >= 0 && v <= MAX_BPS ? v : null; }
+		function frames(v) { return finite(v) && v >= 0 && v <= 4294967295 && v % 1 === 0 ? v : null; }
 		function kbit(v) { return finite(v) && v > 0 && v <= MAX_BPS / 1000 ? v : null; }
 		function addr(v) {
 			if (typeof v !== 'string') return null;
@@ -1058,6 +1089,20 @@ return baseclass.extend({
 						band: AP_BANDS.indexOf(s.band) >= 0 ? s.band : wifi.bandKey(null, freq),
 						clients: 0
 					};
+					/* Only modes and bands on which an HT station can share a newer radio. */
+					if (typeof s.htmode === 'string' &&
+					    ((n.band === '2g' && /^(HE|EHT)(20|40)$/.test(s.htmode)) ||
+					     (n.band === '5g' && /^(HE|EHT)(20|40|80|80[+]80|160)$/.test(s.htmode))))
+						n.radioGen = wifi.htmode(s.htmode).gen;
+					/* Derive width from the radio mode, never the station rate.
+					   Keep disjoint blocks distinct and omit impossible modes. */
+					var mode = typeof s.htmode === 'string' && /^(HT(?:20|40[-+]?)|(?:VHT|HE|EHT)(?:20|40|80|80\+80|160)|EHT320)$/.test(s.htmode) ? s.htmode : null;
+					if (mode && ((n.band === '2g' && /^(HT|HE|EHT)(20|40[-+]?)$/.test(mode)) ||
+					             (n.band === '5g' && mode !== 'EHT320') ||
+					             (n.band === '6g' && /^(HE|EHT)/.test(mode))))
+						n.width = /80\+80$/.test(mode) ? '80+80' : wifi.htmode(mode).width;
+					if (finite(s.txpower) && s.txpower % 1 === 0 && s.txpower >= -128 && s.txpower <= 127)
+						n.txpower = s.txpower;
 					nodeOf[n.id] = n;
 					a.nodes.push(n);
 				});
@@ -1067,14 +1112,20 @@ return baseclass.extend({
 					if (!mac || !n || seen[mac] || total >= MAX_REMOTE_STATIONS) return;
 					seen[mac] = true;
 					total++;
-					a.sta.push({
+					var sta = {
 						mac: mac, node: n.id,
 						signal: finite(s.signal) && s.signal >= -120 && s.signal <= -1 ? s.signal : null,
 						rxRate: kbit(s.rxRate), txRate: kbit(s.txRate),
 						rx: bps(s.rx), tx: bps(s.tx),
 						connected: finite(s.connected) && s.connected >= 0 ? s.connected : null,
 						rxPhy: phyOf(s.rxPhy), txPhy: phyOf(s.txPhy)
-					});
+					};
+					if (s.txPackets != null || s.txRetries != null || s.txFailed != null) {
+						sta.txPackets = frames(s.txPackets);
+						sta.txRetries = frames(s.txRetries);
+						sta.txFailed = frames(s.txFailed);
+					}
+					a.sta.push(sta);
 				});
 				seen = Object.create(null);
 				arr(rep.wired).slice(0, MAX_AP_WIRED).forEach(function(w) {
@@ -1643,18 +1694,42 @@ return baseclass.extend({
 				if (ss.mode !== 'sta' && ss.mode !== 'mesh') apSta[mac] = true;
 			});
 		});
+		/* the network on each bridge (or bridge VLAN: br-lan.10), and its
+		   IPv4 subnets for the hosts' addresses */
+		var lans = Object.create(null);
+		arr(raw.ifaces).forEach(function(i) {
+			var d = i && (i.l3_device || i.device);
+			if (typeof d === 'string' && i.interface && !lans[d])
+				lans[d] = { name: String(i.interface), ipv4: arr(i['ipv4-address']).map(function(a) { return a && a.address ? a.address + '/' + a.mask : null; }).filter(Boolean) };
+		});
+		function fdbInSubnet(entry, mac) {
+			var l = entry && entry.bridge ? ((entry.vlan != null && lans[entry.bridge + '.' + entry.vlan]) || lans[entry.bridge] || null) : null;
+			if (!l || !l.ipv4.length) return false;
+			return arr(hintOf(mac).ipaddrs).some(function(ip) {
+				return typeof ip === 'string' && l.ipv4.some(function(s) {
+					var p = s.split('/');
+					return +p[1] >= 8 && self.ipv4InSubnet(ip, p[0], p[1]);
+				});
+			});
+		}
 		/* wired hosts: what the bridges learned on ports that are not
 		   Wi-Fi, once per MAC (the entry heard last, a learned one before
-		   a static one), stations left out */
+		   a static one, and on equal age the VLAN holding the host's IPv4
+		   address, #347), stations left out */
 		var staMacs = Object.create(null), fdb = Object.create(null), wiredMacs = [];
 		everyone.forEach(function(e) { staMacs[e.mac] = true; });
 		arr(raw.fdb).forEach(function(h) {
 			var mac = h && names.normMac(h.mac);
 			if (!mac || staMacs[mac] || typeof h.port !== 'string' || self.isWireless(h.port, devs[h.port], wlNames)) return;
 			var seen = finite(h.seen) && h.seen >= 0 ? h.seen : null, prev = fdb[mac];
-			if (prev && (seen == null || (prev.seen != null && prev.seen <= seen))) return;
+			var cur = { port: h.port, bridge: typeof h.bridge === 'string' ? h.bridge : null, vlan: finite(h.vlan) ? h.vlan : null, seen: seen };
+			if (prev) {
+				if (seen == null && prev.seen != null) return;
+				if (prev.seen != null && prev.seen < seen) return;
+				if (prev.seen === seen && !(fdbInSubnet(cur, mac) && !fdbInSubnet(prev, mac))) return;
+			}
 			if (!prev) wiredMacs.push(mac);
-			fdb[mac] = { port: h.port, bridge: typeof h.bridge === 'string' ? h.bridge : null, vlan: finite(h.vlan) ? h.vlan : null, seen: seen };
+			fdb[mac] = cur;
 		});
 		/* the MACs the host hints give an address, each once. An IPv6
 		   address by its value: it has many spellings (a pairing keeps the
@@ -1773,6 +1848,7 @@ return baseclass.extend({
 			var mac = macOf(hop, l3);
 			return mac ? linePort(mac, l3) : null;
 		}, kernel).slice(0, MAX_LINES))) : [];
+		routeWeights(uplinks, kernel);
 		uplinks.forEach(function(u) {
 			u.minus = self.lineVlans(u, devs, raw.ifaces);
 			u.chip = self.lineChip(u, raw.switches);
@@ -1842,14 +1918,6 @@ return baseclass.extend({
 		var perNeigh = Object.create(null), neighFull = Object.keys(ownNets).length > 0 && arr(raw.neigh).length >= 512;
 		arr(raw.neigh).forEach(function(h) {
 			if (h && typeof h.dev === 'string' && ownNets[h.dev] && (perNeigh[h.dev] = (perNeigh[h.dev] || 0) + 1) >= 128) neighFull = true;
-		});
-		/* the network on each bridge (or bridge VLAN: br-lan.10), and its
-		   IPv4 subnets for the hosts' addresses */
-		var lans = Object.create(null);
-		arr(raw.ifaces).forEach(function(i) {
-			var d = i && (i.l3_device || i.device);
-			if (typeof d === 'string' && i.interface && !lans[d])
-				lans[d] = { name: String(i.interface), ipv4: arr(i['ipv4-address']).map(function(a) { return a && a.address ? a.address + '/' + a.mask : null; }).filter(Boolean) };
 		});
 		/* A bridge that does not filter by VLAN has its VLANs as 802.1q devices
 		   on it (br-lan.10), and its table gives no host a VLAN: every host
@@ -2214,6 +2282,8 @@ return baseclass.extend({
 			var c = who(mac, localHost[mac] ? localHost[mac].ips : null);
 			c.wps = null;
 			c.ap = { id: a.id, name: a.name, addr: a.addr, node: n.id, bssid: n.bssid, freq: n.freq, channel: n.channel, rate: traffic(s) };
+			if (n.width) c.ap.width = n.width;
+			if (n.txpower != null) c.ap.txpower = n.txpower;
 			if (rivals[mac]) c.ap.also = rivals[mac];
 			remote[mac].c = c;
 			c.ifname = null; c.ssid = n.ssid; c.ssidId = null; c.radio = null;
@@ -2232,10 +2302,15 @@ return baseclass.extend({
 				if (rp && s.rxRate) c.rx = wifi.phy(rp);
 				if (tp && s.txRate) c.tx = wifi.phy(tp);
 			}
-			c.rxBytes = null; c.txBytes = null; c.rxPackets = 0; c.txPackets = 0; c.txRetries = 0; c.txFailed = 0;
+			c.rxBytes = null; c.txBytes = null; c.rxPackets = 0;
+			c.txPackets = s.txPackets == null ? null : s.txPackets;
+			c.txRetries = s.txRetries == null ? null : s.txRetries;
+			c.txFailed = s.txFailed == null ? null : s.txFailed;
 			c.connected = s.connected; c.inactive = null; c.authorized = true; c.mfp = false; c.wmm = false; c.caps = {};
 			c.level = wifi.signal(c.signal);
-			c.legacyOnRadio = false;
+			/* Paired APs only report the last frames in each direction. */
+			c.legacyOnRadio = !!(n.radioGen && c.rx && c.tx && c.rx.std === 'HT' && c.tx.std === 'HT');
+			if (c.legacyOnRadio) c.ap.radioGen = n.radioGen;
 			clients.push(c);
 		});
 		/* wired hosts: the first access point to list one has it; another
