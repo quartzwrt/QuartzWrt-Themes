@@ -413,7 +413,7 @@ msgstr "全域網路選項"
 
 #: luci-theme-vantage/htdocs/luci-static/resources/menu-vantage.js
 msgid "Grid"
-msgstr "格狀"
+msgstr "網格"
 
 #: luci-theme-vantage/ucode/template/themes/vantage/header.ut
 msgctxt "vantage-theme"
@@ -501,6 +501,10 @@ msgstr "無效使用者名稱和 (或) 密碼！再試一次。"
 #: luci-theme-vantage/htdocs/luci-static/resources/menu-vantage.js
 msgid "Jump to a page or action…"
 msgstr "跳至頁面或動作…"
+
+#: luci-theme-vantage/htdocs/luci-static/resources/menu-vantage.js
+msgid "Jump to a page, device or action…"
+msgstr ""
 
 #: luci-theme-vantage/htdocs/luci-static/resources/menu-vantage.js
 msgctxt "vantage-theme"
@@ -852,6 +856,10 @@ msgstr "搜尋"
 #: luci-theme-vantage/htdocs/luci-static/resources/menu-vantage.js
 msgid "Search pages"
 msgstr "搜尋頁面"
+
+#: luci-theme-vantage/htdocs/luci-static/resources/menu-vantage.js
+msgid "Search pages and devices"
+msgstr ""
 
 #: luci-theme-vantage/htdocs/luci-static/resources/menu-vantage.js
 msgid "See the latest release"
