@@ -186,7 +186,7 @@ var TILE_RETRY_MS = 60 * 1000;
 var PROXIES_MS = 15 * 1000;
 var PROXIES_IDLE_MS = 60 * 1000;
 var STORE_KEY = 'vantage.hist.v1';
-var VERSION = '1.4.1';                /* this package's, as its Makefile has it (tests/version.test.js) */
+var VERSION = '1.5.1';                /* this package's, as its Makefile has it (tests/version.test.js) */
 var SVGNS = 'http://www.w3.org/2000/svg';
 var HOSTAPD_OBJ = /^[A-Za-z0-9_.-]{1,64}$/;
 
@@ -640,7 +640,7 @@ var STORE_SAVE_MS = 30 * 1000;
    dotted numbers, this one and the kept one alike: anything else kept
    counts as nothing kept, and with a VERSION of another form there is
    no line. */
-var NEWS_URL = 'https://github.com/anothaDev/luci-theme-vantage/blob/v1.4.1/CHANGELOG.md';
+var NEWS_URL = 'https://github.com/anothaDev/luci-theme-vantage/blob/v1.5.1/CHANGELOG.md';
 var SEEN_KEY = 'vantage.seen.v1';
 var VERSION_FORM = /^\d{1,4}(\.\d{1,4}){1,3}$/;
 
@@ -1480,12 +1480,12 @@ return view.extend(Object.assign({
 			   shows from the next one */
 			var switches = record(wiredReply.switches) ? wiredReply.switches : {}, switchDevs = Object.keys(switches);
 			var swState = self.swState || (self.swState = Object.create(null));
-			/* Keep the route for ranking through a failed lookup, but only
-			   a current kernel answer can supply multipath weights. */
+			/* Keep ties and tunnel identity through a failed lookup. Only
+			   a current answer can override a metric or supply weights. */
 			var routes = r[8] && Array.isArray(r[8].routes) ? r[8].routes : null;
 			if (routes) {
 				self.kernelRoutes = routes.map(function(x) {
-					return x && x.multipath ? { family: x.family, dev: x.dev, metric: x.metric } : x;
+					return x && { family: x.family, dev: x.dev, metric: x.metric, stale: true };
 				});
 			} else routes = self.kernelRoutes || null;
 			/* Only our hosts and uplinks need a switch reading. Before the
@@ -1841,15 +1841,26 @@ return view.extend(Object.assign({
 		/* A radio's and a network's traffic: their interfaces' counters,
 		   and for the stations on the interface of a VLAN (#164) each
 		   station's own: netifd lists such an interface, and so its
-		   counters, only where netifd made it */
-		var viaVlan = Object.create(null);
+		   counters, only where netifd made it. When hardware offload
+		   (e.g. mt76 WED) bypasses netdev stats, radio and network
+		   rates take each interface's larger value per direction from
+		   local stations (#374). */
+		var viaVlan = Object.create(null), viaIf = Object.create(null);
 		local.forEach(function(c) {
-			var r = c.vlanIf ? st.staRates[c.mac] : null, v = r ? viaVlan[c.ssidId] || (viaVlan[c.ssidId] = { rx: 0, tx: 0 }) : null;
-			if (v) { v.rx += r.rx; v.tx += r.tx; }
+			var r = st.staRates[c.mac];
+			if (!r) return;
+			var dst = c.vlanIf ? viaVlan : viaIf, key = c.vlanIf ? c.ssidId : c.ifname;
+			if (!key) return;
+			var v = dst[key] || (dst[key] = { rx: 0, tx: 0 });
+			v.rx += r.rx; v.tx += r.tx;
 		});
+		function ifRate(n) {
+			var d = st.devRates[n], s = viaIf[n];
+			return d && s ? { rx: Math.max(d.rx, s.rx), tx: Math.max(d.tx, s.tx) } : d || s || null;
+		}
 		function sum(list, ssids) {
 			var rx = 0, tx = 0, ok = false;
-			list.map(function(n) { return st.devRates[n]; }).concat(ssids.map(function(id) { return viaVlan[id]; })).forEach(function(r) {
+			list.map(ifRate).concat(ssids.map(function(id) { return viaVlan[id]; })).forEach(function(r) {
 				if (r) { rx += r.rx; tx += r.tx; ok = true; }
 			});
 			return ok ? { rx: rx, tx: tx } : null;

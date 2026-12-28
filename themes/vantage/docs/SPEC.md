@@ -139,13 +139,30 @@ everywhere: theme dir `vantage`, media URL `/luci-static/vantage`, uci
   doesn't have → the one it has → auto, so the first click always
   changes the page. It saves as Appearance does.
 - **Appearance** opens under the gear on the Display tab, with Theme,
-  Text size, Logo label, Login background and Motion when unfocused.
+  Text size, Logo label, Login background, Motion when unfocused and
+  Hover to open sidebar (#345, off by default; when enabled for this
+  browser in `localStorage` as `vantage.rail.hover`, hovering a category
+  icon on the collapsed desktop sidebar opens its floating flyout with
+  its pages, form shortcuts and nested tabs expanded. When LuCI supplies
+  the actual tabs, the flyout keeps branches the user closed folded.
+  The pinned sidebar, touch controls and open crumb switcher stay as they are).
+  The Colors tab offers eight paired light/dark predefined palettes
+  (Vantage, OLED, Nord, Catppuccin, Tokyo Night, Gruvbox, Rosé Pine and
+  Solarized), quick accent presets, and custom colour overrides for
+  Accent, Active, Warning, Error, Info and Surface in either Auto
+  (auto-adapted across dark and light modes for >= 4.5:1 contrast) or
+  separate Dark and Light scopes, with live preview and Reset.
+  Predefined palettes and custom colour overrides (`option palette` and
+  `option colors` in `/etc/config/vantage_theme`, passed as
+  `data-vt-look-palette` and `data-vt-look-colors` and applied before
+  first paint by `palette.js`) also apply to the login page and the
+  dashboard through the `--v-*` tokens.
   When LuCI's menu includes the dashboard, the Dashboard tab offers
   Network path background, Speed units, Client rates (with a button for
   help) and Low-power router. With focus on a tab, Left and Right move
   between tabs and Home and End go to the first and last. Escape closes
   the menu and returns focus to the gear.
-  Display and Dashboard settings are saved on the router for every
+  Display, Colors and Dashboard settings are saved on the router for every
   browser in `/etc/config/vantage_theme` (section `appearance`), by
   sessions holding the theme's rpcd group `luci-theme-vantage` (uci `set`,
   `commit` and `revert` on that config only; rpcd refuses commit and
@@ -964,9 +981,15 @@ percent smaller than the text around it so it looks the same size.
   `vt-sens` element or in a tooltip while the setting is on.
 - **Lines to the internet**: every up interface with a default route in
   the main table is a line, the main one first and at most four beside it.
-  Lines rank by lowest metric; on a tie the kernel's own answer
-  (`luci.vantage routes`) decides, then the name. When the main IPv4
-  default route has multiple next hops, each participating line shows
+  Within an address family, lines rank by their lowest configured metric.
+  The kernel's answer (`luci.vantage routes`) breaks ties before the name.
+  A new main-table default outside netifd can also move another line to
+  the front when its metric beats every configured default in that family
+  and its L3 device identifies one live line. A cached answer cannot do
+  this. The drawer shows the effective metric and labels the configured
+  metric and gateway separately. The lookup does not report a next hop.
+  Tunnels, softwires and multipath keep their own selection rules.
+  When the main IPv4 default has multiple next hops, each line shows
   its **IPv4 weight** (#270). The main line must be one of them and
   each next hop must match a different up line by its L3 device. A
   missing match, lost carrier or failed lookup hides all the weights.
@@ -2856,7 +2879,8 @@ measured on few devices so far.
   nothing about the device but the login page's hostname and the HTTPS
   ports its script may move to (none with `luci.main.vantage_https`
   `stay`), and of the
-  Appearance only the colour mode, the Text size, the login background,
+  Appearance only the colour mode, colour palette and validated custom
+  colour overrides, the Text size, the login background,
   whether Low-power router is on and Motion when unfocused. Not in the theme's control: LuCI's core
   `header.ut` prints `L = new LuCI({...})` after the theme header on every
   page, with the LuCI build and package-database time in the `luci.js`
